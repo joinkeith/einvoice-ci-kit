@@ -1,4 +1,4 @@
-name: Pan-European Financial Compliance Gate
+name: EU & US Financial Compliance Gate
 
 on:
   pull_request:
@@ -8,6 +8,9 @@ on:
       - 'statements/**'
       - 'fec/**'
       - 'qrbills/**'
+      - 'cbam/**'
+      - 'ach/**'
+      - 'tax/**'
 
 permissions:
   contents: read
@@ -20,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Run einvoice-ci-kit (CII/UBL/Peppol, DATEV, camt.053, FEC, Swiss QR-bill)
+      - name: Run einvoice-ci-kit (8-in-1 EU & US Zero-Upload Compliance Gate)
         id: lint
         uses: joinkeith/einvoice-ci-kit@v1
         with:
@@ -30,6 +33,9 @@ jobs:
             statements/
             fec/
             qrbills/
+            cbam/
+            ach/
+            tax/
           strict-german: 'true'
           sarif-output: 'einvoice-ci-kit.sarif'
           markdown-output: 'compliance-report.md'

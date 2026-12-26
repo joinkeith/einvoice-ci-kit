@@ -563,5 +563,112 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   ].join('\r\n') + '\r\n';
   fs.writeFileSync(path.join(FIX_DIR, 'valid-swiss-qrbill.spc'), validQrBill, 'utf8');
 
+  // 15. Valid EU CBAM (EU) 2025/2083 import ledger CSV (under 50t threshold, verified actual emissions)
+  const validCbamCsv = [
+    'cn_code,import_date,origin_country,net_mass_tonnes,emissions_basis,actual_see,verifier_accreditation,declarant_eori',
+    '72081000,2026-03-15,TR,18.5000,actual,1.85,DAkkS-CBAM-2026-01,DE123456789012345',
+    '76011000,2026-05-20,CN,12.2500,actual,6.40,DAkkS-CBAM-2026-01,DE123456789012345',
+    '',
+  ].join('\n');
+  fs.writeFileSync(path.join(FIX_DIR, 'valid-cbam-ledger.csv'), validCbamCsv, 'utf8');
+
+  // 16. Valid 94-char fixed-width US NACHA ACH file (Blocking Factor 10 padded, PPD PAYROLL)
+  const padR = (s, n) => String(s).slice(0, n).padEnd(n, ' ');
+  const padL0 = (s, n) => String(s).slice(-n).padStart(n, '0');
+  const rec1 =
+    '101 02100002112345678902612261200A094101' +
+    padR('FIRST NATIONAL BANK', 23) +
+    padR('ACME CORP', 23) +
+    padR('', 8);
+  const rec5 =
+    '5220' +
+    padR('ACME CORP', 16) +
+    padR('', 20) +
+    '1234567890' +
+    'PPD' +
+    padR('PAYROLL', 10) +
+    padR('DEC26', 6) +
+    '261228' +
+    '   ' +
+    '1' +
+    '02100002' +
+    '0000001';
+  const rec6 =
+    '622' +
+    '02100002' +
+    '1' +
+    padR('987654321', 17) +
+    padL0('250000', 10) +
+    padR('EMP001', 15) +
+    padR('JANE DOE', 22) +
+    '  ' +
+    '0' +
+    '021000020000001';
+  const rec8 =
+    '8220' +
+    padL0('1', 6) +
+    padL0('2100002', 10) +
+    padL0('0', 12) +
+    padL0('250000', 12) +
+    '1234567890' +
+    padR('', 19) +
+    padR('', 6) +
+    '02100002' +
+    '0000001';
+  const rec9 =
+    '9' +
+    padL0('1', 6) +
+    padL0('1', 6) +
+    padL0('1', 8) +
+    padL0('2100002', 10) +
+    padL0('0', 12) +
+    padL0('250000', 12) +
+    padR('', 39);
+  const nachaLines = [rec1, rec5, rec6, rec8, rec9, ...Array.from({ length: 5 }, () => '9'.repeat(94))];
+  fs.writeFileSync(path.join(FIX_DIR, 'valid-nacha.ach'), nachaLines.join('\r\n') + '\r\n', 'ascii');
+
+  // 17. Valid US IRS IRIS 1099-NEC CSV (TY2026 OBBBA >= $2,000)
+  const validIris1099 = [
+    'form_type,tax_year,payer_tin,payer_name,recipient_tin,recipient_tin_type,recipient_name,recipient_state,recipient_zip,amount,federal_tax_withheld',
+    '1099-NEC,2026,47-2938471,Acme Software LLC,234-56-7890,SSN,Jordan Taylor,CA,94107,3500.00,0.00',
+    '1099-MISC,2026,47-2938471,Acme Software LLC,45-6789012,EIN,Northstar Studio Inc,NY,10001,4200.00,0.00',
+    '',
+  ].join('\n');
+  fs.writeFileSync(path.join(FIX_DIR, 'valid-iris-1099.csv'), validIris1099, 'utf8');
+
+  // 18. Valid US SSA EFW2 512-char fixed-width W-2 file (RA / RE / RW / RT / RF)
+  const build512 = (prefix, patches) => {
+    const chars = padR(prefix, 512).split('');
+    for (const [pos1, val] of patches) {
+      for (let i = 0; i < val.length; i++) chars[pos1 - 1 + i] = val[i];
+    }
+    return chars.join('');
+  };
+  const ra = build512('RA', [[3, '472938471'], [38, padR('ACME PAYROLL INC', 57)]]);
+  const re = build512('RE', [[3, '2026'], [8, '472938471'], [40, padR('ACME SOFTWARE LLC', 57)]]);
+  const rw = build512('RW', [
+    [3, '234567890'],
+    [12, padR('JORDAN', 15)],
+    [42, padR('TAYLOR', 20)],
+    [188, padL0('8000000', 11)], // Box 1: $80,000.00
+    [199, padL0('1200000', 11)], // Box 2: $12,000.00
+    [210, padL0('8000000', 11)], // Box 3: $80,000.00
+    [221, padL0('496000', 11)],  // Box 4: $4,960.00 (6.2%)
+    [232, padL0('8000000', 11)], // Box 5: $80,000.00
+    [243, padL0('116000', 11)],  // Box 6: $1,160.00 (1.45%)
+    [254, padL0('0', 11)],       // Box 7: $0.00
+  ]);
+  const rt = build512('RT', [
+    [3, padL0('1', 7)],
+    [10, padL0('8000000', 15)],
+    [25, padL0('1200000', 15)],
+    [40, padL0('8000000', 15)],
+    [55, padL0('496000', 15)],
+    [70, padL0('8000000', 15)],
+    [85, padL0('116000', 15)],
+  ]);
+  const rf = build512('RF', [[8, padL0('1', 9)]]);
+  fs.writeFileSync(path.join(FIX_DIR, 'valid-ssa.efw2'), [ra, re, rw, rt, rf].join('\r\n') + '\r\n', 'ascii');
+
   console.log(`Generated fixtures in ${FIX_DIR}`);
 }

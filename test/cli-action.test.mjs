@@ -11,6 +11,9 @@ const DATEV_BIN = path.join(ROOT, 'bin/datev-lint.mjs');
 const CAMT_BIN = path.join(ROOT, 'bin/camt053-lint.mjs');
 const FEC_BIN = path.join(ROOT, 'bin/fec-lint.mjs');
 const QRBILL_BIN = path.join(ROOT, 'bin/qrbill-lint.mjs');
+const CBAM_BIN = path.join(ROOT, 'bin/cbam-lint.mjs');
+const NACHA_BIN = path.join(ROOT, 'bin/nacha-lint.mjs');
+const IRIS_BIN = path.join(ROOT, 'bin/iris-lint.mjs');
 const QBO_BIN = path.join(ROOT, 'bin/qbo-ofxlint.mjs');
 const ACTION_ENTRY = path.join(ROOT, 'src/kosit/action-entry.mjs');
 const FIXTURES = path.join(ROOT, 'test/fixtures');
@@ -190,6 +193,13 @@ describe('kosit-zugferd-lint CLI & GitHub Action E2E', () => {
     assert.equal(fec.findings.length, 0);
     const qrb = api.lintQrBillFile(path.join(FIXTURES, 'valid-swiss-qrbill.spc'));
     assert.equal(qrb.findings.length, 0);
+    assert.equal(typeof api.lintCbamFile, 'function');
+    assert.equal(typeof api.lintNachaFile, 'function');
+    assert.equal(typeof api.lintIrisFile, 'function');
+    assert.equal(api.lintCbamFile(path.join(FIXTURES, 'valid-cbam-ledger.csv')).findings.length, 0);
+    assert.equal(api.lintNachaFile(path.join(FIXTURES, 'valid-nacha.ach')).findings.length, 0);
+    assert.equal(api.lintIrisFile(path.join(FIXTURES, 'valid-iris-1099.csv')).findings.length, 0);
+    assert.equal(api.lintIrisFile(path.join(FIXTURES, 'valid-ssa.efw2')).findings.length, 0);
   });
 
   it('12. kosit-zugferd-lint rejects unknown flags (--strict-germ, --badflag, --foo=bar, -z, -bad) and invalid --mode with exit 2', () => {
@@ -306,13 +316,16 @@ describe('kosit-zugferd-lint CLI & GitHub Action E2E', () => {
     }
   });
 
-  it('17. all 5 European compliance CLIs emit valid SARIF 2.1.0 JSON via --format sarif', () => {
+  it('17. all 8 EU & US compliance CLIs emit valid SARIF 2.1.0 JSON via --format sarif', () => {
     const checks = [
       { bin: KOSIT_BIN, file: path.join(FIXTURES, 'valid-xrechnung-302.xml'), tool: 'kosit-zugferd-lint' },
       { bin: DATEV_BIN, file: path.join(FIXTURES, 'valid-datev-extf.csv'), tool: 'datev-lint' },
       { bin: CAMT_BIN, file: path.join(FIXTURES, 'valid-camt053-v08.xml'), tool: 'camt053-lint' },
       { bin: FEC_BIN, file: path.join(FIXTURES, 'valid-dgfip-fec.txt'), tool: 'fec-lint' },
       { bin: QRBILL_BIN, file: path.join(FIXTURES, 'valid-swiss-qrbill.spc'), tool: 'qrbill-lint' },
+      { bin: CBAM_BIN, file: path.join(FIXTURES, 'valid-cbam-ledger.csv'), tool: 'cbam-lint' },
+      { bin: NACHA_BIN, file: path.join(FIXTURES, 'valid-nacha.ach'), tool: 'nacha-lint' },
+      { bin: IRIS_BIN, file: path.join(FIXTURES, 'valid-iris-1099.csv'), tool: 'iris-lint' },
     ];
     for (const c of checks) {
       const res = runCli(c.bin, ['--format', 'sarif', c.file]);
@@ -325,23 +338,27 @@ describe('kosit-zugferd-lint CLI & GitHub Action E2E', () => {
     }
   });
 
-  it('18. GitHub Action auto-routes all 5 Pan-EU formats in one run and produces unified SARIF 2.1.0', () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'einvoice-action-v12-'));
+  it('18. GitHub Action auto-routes all 8 EU & US compliance formats in one run and produces unified SARIF 2.1.0', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'einvoice-action-v13-'));
     try {
-      const sarifFile = path.join(tmpDir, 'pan-eu.sarif');
+      const sarifFile = path.join(tmpDir, 'eu-us-8in1.sarif');
       const ghOut = path.join(tmpDir, 'gh_out.txt');
       fs.writeFileSync(ghOut, '', 'utf8');
 
-      const allFive = [
+      const allNine = [
         path.join(FIXTURES, 'valid-xrechnung-302-ubl.xml'),
         path.join(FIXTURES, 'valid-datev-extf.csv'),
         path.join(FIXTURES, 'valid-camt053-v08.xml'),
         path.join(FIXTURES, 'valid-dgfip-fec.txt'),
         path.join(FIXTURES, 'valid-swiss-qrbill.spc'),
+        path.join(FIXTURES, 'valid-cbam-ledger.csv'),
+        path.join(FIXTURES, 'valid-nacha.ach'),
+        path.join(FIXTURES, 'valid-iris-1099.csv'),
+        path.join(FIXTURES, 'valid-ssa.efw2'),
       ].join('\n');
 
       const res = runCli(ACTION_ENTRY, [], {
-        INPUT_PATHS: allFive,
+        INPUT_PATHS: allNine,
         'INPUT_SARIF-OUTPUT': sarifFile,
         'INPUT_FAIL-ON-ERROR': 'true',
         GITHUB_OUTPUT: ghOut,
@@ -349,7 +366,7 @@ describe('kosit-zugferd-lint CLI & GitHub Action E2E', () => {
       assert.equal(res.status, 0, res.stdout + res.stderr);
       const out = fs.readFileSync(ghOut, 'utf8');
       assert.ok(out.includes('passed=true'));
-      assert.ok(out.includes('files-scanned=5'));
+      assert.ok(out.includes('files-scanned=9'));
       const sarif = JSON.parse(fs.readFileSync(sarifFile, 'utf8'));
       assert.equal(sarif.version, '2.1.0');
       assert.equal(sarif.runs[0].results.length, 0);

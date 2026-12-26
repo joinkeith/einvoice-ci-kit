@@ -1,0 +1,960 @@
+/**
+ * EU CBAM (Regulation (EU) 2023/956, Omnibus (EU) 2025/2083, and Implementing
+ * Regulation (EU) 2025/2621) import ledger validation rules.
+ *
+ * Pure zero-dependency Node.js ESM using exact BigInt arithmetic (scale = 10^4).
+ */
+
+import { parseDecimal, formatDecimal, ZERO } from '../shared/decimal.mjs';
+
+export const EU27_COUNTRIES = new Set([
+  'AT', 'BE', 'BG', 'HR', 'CY', 'CZ', 'DK', 'EE', 'FI',
+  'FR', 'DE', 'GR', 'HU', 'IE', 'IT', 'LV', 'LT', 'LU',
+  'MT', 'NL', 'PL', 'PT', 'RO', 'SK', 'SI', 'ES', 'SE',
+]);
+
+export const EFTA_ETS_EXEMPT_COUNTRIES = new Set(['IS', 'LI', 'NO', 'CH']);
+
+export const CBAM_EXEMPT_COUNTRIES = new Set([
+  ...EU27_COUNTRIES,
+  ...EFTA_ETS_EXEMPT_COUNTRIES,
+]);
+
+// EU customs EORI country prefixes (EU27 + EL for Greece + XI for Northern Ireland)
+const EU_EORI_PREFIXES = new Set([...EU27_COUNTRIES, 'EL', 'XI']);
+
+export const MASS_SECTORS = new Set([
+  'iron_steel',
+  'aluminium',
+  'cement',
+  'fertilizers',
+]);
+
+export const NON_EXEMPT_SECTORS = new Set(['electricity', 'hydrogen']);
+
+// 50.0000 tonnes and 40.0000 tonnes (80% warning) at BigInt scale 10^4
+export const DE_MINIMIS_THRESHOLD = 500000n;
+export const DE_MINIMIS_WARNING = 400000n;
+
+const EXCLUDED_FERRO_ALLOY_PREFIXES = new Set([
+  '72022', // Ferro-silicon
+  '72023', // Ferro-silico-manganese
+  '72025', // Ferro-silico-chromium
+  '72027', // Ferro-molybdenum
+  '72028', // Ferro-tungsten and ferro-silico-tungsten
+  '72029', // Other ferro-alloys
+]);
+
+const CEMENT_CN_CODES = new Set([
+  '25070080',
+  '25231000',
+  '25232100',
+  '25232900',
+  '25233000',
+  '25239000',
+]);
+
+const FERTILIZER_EXACT_CN_CODES = new Set([
+  '28080000',
+  '28141000',
+  '28142000',
+  '28342100',
+]);
+
+const HEADER_ALIASES = {
+  cn_code: [
+    'cn_code', 'cncode', 'cn', 'cn8', 'cn_8', 'commodity_code', 'tariff_code',
+  ],
+  import_date: [
+    'import_date', 'importdate', 'date', 'customs_date', 'release_date',
+  ],
+  year: [
+    'year', 'import_year', 'reporting_year', 'period_year',
+  ],
+  net_mass_tonnes: [
+    'net_mass_tonnes', 'netmasstonnes', 'mass_t', 'mass_tonnes',
+    'quantity_tonnes', 'net_mass_t', 'tonnes', 'weight_tonnes', 'net_mass',
+  ],
+  net_mass_kg: [
+    'net_mass_kg', 'netmasskg', 'mass_kg', 'quantity_kg', 'weight_kg', 'kg',
+  ],
+  quantity_mwh: [
+    'quantity_mwh', 'quantitymwh', 'mwh', 'electricity_mwh', 'energy_mwh',
+  ],
+  origin_country: [
+    'origin_country', 'origincountry', 'country', 'country_of_origin', 'origin',
+  ],
+  emissions_basis: [
+    'emissions_basis', 'emissionsbasis', 'basis', 'emission_basis',
+    'emissions_method', 'see_basis',
+  ],
+  actual_see: [
+    'actual_see', 'actualsee', 'see_tco2e_per_t', 'see_t_co2e_per_t', 'see',
+    'specific_embedded_emissions', 'embedded_emissions',
+  ],
+  verifier_accreditation: [
+    'verifier_accreditation', 'verifieraccreditation', 'verifier_id',
+    'verifier', 'accreditation_number', 'accreditation_id',
+  ],
+  declarant_eori: [
+    'declarant_eori', 'declaranteori', 'eori', 'importer_eori',
+    'cbam_declarant_eori',
+  ],
+  cbam_account: [
+    'cbam_account', 'cbamaccount', 'cbam_account_number', 'account_number',
+  ],
+};
+
+const ALIAS_TO_CANONICAL = new Map();
+for (const [canonical, aliases] of Object.entries(HEADER_ALIASES)) {
+  for (const alias of aliases) {
+    ALIAS_TO_CANONICAL.set(alias, canonical);
+  }
+}
+
+/**
+ * Normalize a raw CN code by stripping spaces and dots.
+ * @param {string|number|null|undefined} raw
+ * @returns {string}
+ */
+export function normalizeCnCode(raw) {
+  if (raw === null || raw === undefined) return '';
+  return String(raw).trim().replace(/[\s.]/g, '');
+}
+
+/**
+ * Classify an 8-digit CN code into its official EU CBAM Annex I sector, or null if out of scope.
+ * @param {string|number|null|undefined} cn8
+ * @returns {'iron_steel'|'aluminium'|'cement'|'fertilizers'|'electricity'|'hydrogen'|null}
+ */
+export function classifyCbamCn(cn8) {
+  const cn = normalizeCnCode(cn8);
+  if (!/^\d{8}$/.test(cn)) return null;
+
+  if (cn === '27160000') return 'electricity';
+  if (cn === '28041000') return 'hydrogen';
+  if (CEMENT_CN_CODES.has(cn)) return 'cement';
+
+  if (FERTILIZER_EXACT_CN_CODES.has(cn)) return 'fertilizers';
+  const heading = Number(cn.slice(0, 4));
+  if (heading === 3102) return 'fertilizers';
+  if (heading === 3105 && cn !== '31056000') return 'fertilizers';
+
+  if (cn === '26011200') return 'iron_steel';
+  if (heading >= 7201 && heading <= 7229) {
+    if (EXCLUDED_FERRO_ALLOY_PREFIXES.has(cn.slice(0, 5))) {
+      return null;
+    }
+    return 'iron_steel';
+  }
+  if ((heading >= 7301 && heading <= 7311) || heading === 7318 || heading === 7326) {
+    return 'iron_steel';
+  }
+
+  if (heading === 7601 || (heading >= 7603 && heading <= 7614) || heading === 7616) {
+    return 'aluminium';
+  }
+
+  return null;
+}
+
+/**
+ * Validate an EU Authorized CBAM Declarant EORI number (EU 2-letter prefix + 1..15 alphanumerics).
+ * @param {string|null|undefined} raw
+ * @returns {boolean}
+ */
+export function isValidEuEori(raw) {
+  if (raw === null || raw === undefined) return false;
+  const s = String(raw).trim().toUpperCase();
+  if (!/^[A-Z]{2}[A-Z0-9]{1,15}$/.test(s)) return false;
+  return EU_EORI_PREFIXES.has(s.slice(0, 2));
+}
+
+/**
+ * Determine the (EU) 2025/2621 default-value markup percentage for a given year and sector.
+ * Returns null if before 2026 or sector is invalid.
+ * @param {number} year
+ * @param {string} sector
+ * @returns {number|null}
+ */
+export function getDefaultMarkupPercent(year, sector) {
+  if (!Number.isInteger(year) || year < 2026 || !sector) return null;
+  if (sector === 'fertilizers') return 1;
+  if (year === 2026) return 10;
+  if (year === 2027) return 20;
+  return 30;
+}
+
+function canonicalizeKey(rawKey) {
+  const trimmed = String(rawKey ?? '').replace(/^\uFEFF/, '').trim();
+  const separated = /[\s_\-/]/.test(trimmed)
+    ? trimmed
+    : trimmed.replace(/([a-z0-9])([A-Z])/g, '$1_$2');
+  const s = separated
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_|_$/g, '');
+  return ALIAS_TO_CANONICAL.get(s) || s;
+}
+
+function isRealCalendarDate(year, month, day) {
+  if (year < 2023 || year > 2099) return false;
+  if (month < 1 || month > 12) return false;
+  if (day < 1 || day > 31) return false;
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  return (
+    dt.getUTCFullYear() === year &&
+    dt.getUTCMonth() === month - 1 &&
+    dt.getUTCDate() === day
+  );
+}
+
+function parseImportYear(dateRaw, yearRaw) {
+  const dateStr = dateRaw === null || dateRaw === undefined ? '' : String(dateRaw).trim();
+  const yearStr = yearRaw === null || yearRaw === undefined ? '' : String(yearRaw).trim();
+
+  if (dateStr) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr);
+    if (!m) {
+      return { valid: false, year: null, reason: `Invalid import_date "${dateStr}" (expected YYYY-MM-DD)` };
+    }
+    const y = Number(m[1]);
+    const mo = Number(m[2]);
+    const d = Number(m[3]);
+    if (!isRealCalendarDate(y, mo, d)) {
+      return { valid: false, year: null, reason: `Invalid calendar import_date "${dateStr}" (year must be 2023-2099)` };
+    }
+    if (yearStr) {
+      if (!/^\d{4}$/.test(yearStr) || Number(yearStr) !== y) {
+        return { valid: false, year: null, reason: `Year "${yearStr}" does not match import_date "${dateStr}"` };
+      }
+    }
+    return { valid: true, year: y, reason: null };
+  }
+
+  if (yearStr) {
+    if (!/^\d{4}$/.test(yearStr)) {
+      return { valid: false, year: null, reason: `Invalid year "${yearStr}" (expected 4-digit year 2023-2099)` };
+    }
+    const y = Number(yearStr);
+    if (y < 2023 || y > 2099) {
+      return { valid: false, year: null, reason: `Year "${yearStr}" is outside valid CBAM range 2023-2099` };
+    }
+    return { valid: true, year: y, reason: null };
+  }
+
+  return { valid: false, year: null, reason: 'Missing required import_date or year' };
+}
+
+/**
+ * Parse a strict decimal string (optional sign, digits, optional dot fraction).
+ * Also converts kg to tonnes (scale = 10^4) using exact BigInt arithmetic.
+ */
+function parsePositiveMass(tonnesRaw, kgRaw) {
+  const tStr = tonnesRaw === null || tonnesRaw === undefined ? '' : String(tonnesRaw).trim();
+  const kStr = kgRaw === null || kgRaw === undefined ? '' : String(kgRaw).trim();
+
+  if (tStr !== '') {
+    const scaled = parseDecimal(tStr, { decimalSep: '.' });
+    if (scaled === null) {
+      return { valid: false, scaledTonnes: null, reason: `Invalid numeric net_mass_tonnes "${tStr}"` };
+    }
+    if (scaled <= ZERO) {
+      return { valid: false, scaledTonnes: null, reason: `net_mass_tonnes must be > 0 (got "${tStr}")` };
+    }
+    return { valid: true, scaledTonnes: scaled, reason: null };
+  }
+
+  if (kStr !== '') {
+    const kgScaled = parseDecimal(kStr, { decimalSep: '.' });
+    if (kgScaled === null) {
+      return { valid: false, scaledTonnes: null, reason: `Invalid numeric net_mass_kg "${kStr}"` };
+    }
+    if (kgScaled <= ZERO) {
+      return { valid: false, scaledTonnes: null, reason: `net_mass_kg must be > 0 (got "${kStr}")` };
+    }
+    // kgScaled is kg * 10^4; tonnes * 10^4 = kgScaled / 1000 (half-away-from-zero)
+    const scaledTonnes = (kgScaled + 500n) / 1000n;
+    return { valid: true, scaledTonnes, reason: null };
+  }
+
+  return { valid: false, scaledTonnes: null, reason: 'Missing required net_mass_tonnes or net_mass_kg' };
+}
+
+function parsePositiveMwh(mwhRaw) {
+  const s = mwhRaw === null || mwhRaw === undefined ? '' : String(mwhRaw).trim();
+  if (!s) {
+    return { valid: false, scaledMwh: null, reason: 'Missing required quantity_mwh for electricity import' };
+  }
+  const scaled = parseDecimal(s, { decimalSep: '.' });
+  if (scaled === null) {
+    return { valid: false, scaledMwh: null, reason: `Invalid numeric quantity_mwh "${s}"` };
+  }
+  if (scaled <= ZERO) {
+    return { valid: false, scaledMwh: null, reason: `quantity_mwh must be > 0 (got "${s}")` };
+  }
+  return { valid: true, scaledMwh: scaled, reason: null };
+}
+
+function detectCsvDelimiter(headerLine) {
+  let inQuotes = false;
+  let commas = 0;
+  let semis = 0;
+  for (let i = 0; i < headerLine.length; i++) {
+    const ch = headerLine[i];
+    if (ch === '"') {
+      if (inQuotes && headerLine[i + 1] === '"') {
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (!inQuotes) {
+      if (ch === ',') commas++;
+      else if (ch === ';') semis++;
+    }
+  }
+  return semis > commas ? ';' : ',';
+}
+
+/**
+ * RFC-4180 CSV parser preserving physical 1-based starting line numbers.
+ */
+function parseCsvRecords(text) {
+  const firstBreak = text.search(/\r?\n/);
+  const firstLine = firstBreak === -1 ? text : text.slice(0, firstBreak);
+  const delimiter = detectCsvDelimiter(firstLine);
+
+  const rows = [];
+  let row = [];
+  let field = '';
+  let inQuotes = false;
+  let line = 1;
+  let rowStartLine = 1;
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+
+    if (inQuotes) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') {
+          field += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        if (ch === '\n') line++;
+        field += ch;
+      }
+      continue;
+    }
+
+    if (ch === '"' && field.length === 0) {
+      inQuotes = true;
+    } else if (ch === delimiter) {
+      row.push(field);
+      field = '';
+    } else if (ch === '\r' || ch === '\n') {
+      if (ch === '\r' && text[i + 1] === '\n') {
+        i++;
+      }
+      row.push(field);
+      rows.push({ line: rowStartLine, fields: row });
+      row = [];
+      field = '';
+      line++;
+      rowStartLine = line;
+    } else {
+      field += ch;
+    }
+  }
+
+  if (inQuotes) {
+    return { error: `Unterminated quoted field in CSV starting at line ${rowStartLine}`, delimiter, headers: [], records: [] };
+  }
+
+  if (field.length > 0 || row.length > 0) {
+    row.push(field);
+    rows.push({ line: rowStartLine, fields: row });
+  }
+
+  const nonEmptyRows = rows.filter((r) => r.fields.some((f) => f.trim() !== ''));
+  if (nonEmptyRows.length === 0) {
+    return { error: 'CSV ledger is empty', delimiter, headers: [], records: [] };
+  }
+
+  const headerRow = nonEmptyRows[0];
+  const canonicalHeaders = headerRow.fields.map((h) => canonicalizeKey(h));
+  const headerSet = new Set(canonicalHeaders);
+
+  const missingCols = [];
+  if (!headerSet.has('cn_code')) missingCols.push('cn_code');
+  if (!headerSet.has('origin_country')) missingCols.push('origin_country');
+  if (!headerSet.has('import_date') && !headerSet.has('year')) missingCols.push('import_date/year');
+  if (
+    !headerSet.has('net_mass_tonnes') &&
+    !headerSet.has('net_mass_kg') &&
+    !headerSet.has('quantity_mwh')
+  ) {
+    missingCols.push('net_mass_tonnes/net_mass_kg');
+  }
+
+  if (missingCols.length > 0) {
+    return {
+      error: `Missing required CSV column(s): ${missingCols.join(', ')}`,
+      delimiter,
+      headers: canonicalHeaders,
+      records: [],
+    };
+  }
+
+  if (nonEmptyRows.length < 2) {
+    return {
+      error: 'CSV ledger has header row but no import data rows',
+      delimiter,
+      headers: canonicalHeaders,
+      records: [],
+    };
+  }
+
+  const records = [];
+  for (let r = 1; r < nonEmptyRows.length; r++) {
+    const entry = nonEmptyRows[r];
+    const obj = {};
+    for (let c = 0; c < canonicalHeaders.length; c++) {
+      const key = canonicalHeaders[c];
+      if (!key) continue;
+      const val = entry.fields[c] !== undefined ? entry.fields[c].trim() : '';
+      if (!(key in obj) || obj[key] === '') {
+        obj[key] = val;
+      }
+    }
+    records.push({ line: entry.line, data: obj });
+  }
+
+  return { error: null, delimiter, headers: canonicalHeaders, records };
+}
+
+function normalizeJsonRecord(rawObj) {
+  const out = {};
+  for (const [k, v] of Object.entries(rawObj)) {
+    const canonical = canonicalizeKey(k);
+    if (!(canonical in out) || out[canonical] === '' || out[canonical] === null || out[canonical] === undefined) {
+      out[canonical] = v;
+    }
+  }
+  return out;
+}
+
+function parseJsonLedger(text) {
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch (err) {
+    return {
+      error: `Malformed JSON ledger: ${err.message}`,
+      topLevelEori: null,
+      topLevelAccount: null,
+      records: [],
+    };
+  }
+
+  let rawImports;
+  let topLevelEori = null;
+  let topLevelAccount = null;
+
+  if (Array.isArray(parsed)) {
+    rawImports = parsed;
+  } else if (parsed && typeof parsed === 'object') {
+    const normRoot = normalizeJsonRecord(parsed);
+    topLevelEori = normRoot.declarant_eori ?? null;
+    topLevelAccount = normRoot.cbam_account ?? null;
+    if (Array.isArray(parsed.imports)) {
+      rawImports = parsed.imports;
+    } else {
+      return {
+        error: 'JSON ledger object must contain an "imports" array',
+        topLevelEori,
+        topLevelAccount,
+        records: [],
+      };
+    }
+  } else {
+    return {
+      error: 'JSON ledger must be an array of import records or an object with an "imports" array',
+      topLevelEori: null,
+      topLevelAccount: null,
+      records: [],
+    };
+  }
+
+  if (rawImports.length === 0) {
+    return {
+      error: 'JSON ledger contains no import records',
+      topLevelEori,
+      topLevelAccount,
+      records: [],
+    };
+  }
+
+  const records = [];
+  for (let i = 0; i < rawImports.length; i++) {
+    const item = rawImports[i];
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      return {
+        error: `JSON import entry at index ${i} must be an object`,
+        topLevelEori,
+        topLevelAccount,
+        records: [],
+      };
+    }
+    records.push({
+      line: i + 1,
+      data: normalizeJsonRecord(item),
+    });
+  }
+
+  return { error: null, topLevelEori, topLevelAccount, records };
+}
+
+function pushFinding(findings, { ruleId, ruleName, severity, line, message, hint }) {
+  findings.push({
+    ruleId,
+    ruleName,
+    category: 'EU-CBAM',
+    severity,
+    line: line || 1,
+    column: 1,
+    message,
+    hint,
+  });
+}
+
+/**
+ * Lint a CBAM import ledger buffer or string (CSV or JSON).
+ * @param {Buffer|Uint8Array|string} input
+ * @param {{ filePath?: string }} [options]
+ * @returns {{ findings: Array<object>, meta: object }}
+ */
+export function lintCbamBuffer(input, options = {}) {
+  const rawText = typeof input === 'string'
+    ? input
+    : Buffer.from(input).toString('utf8');
+  const text = rawText.replace(/^\uFEFF/, '');
+  const findings = [];
+  const filePath = options.filePath || '';
+
+  if (!text.trim()) {
+    pushFinding(findings, {
+      ruleId: 'CBAM-STRUCT-001',
+      ruleName: 'CBAM Ledger Structure',
+      severity: 'error',
+      line: 1,
+      message: 'CBAM import ledger is empty.',
+      hint: 'Provide a non-empty CSV or JSON ledger with CBAM import records.',
+    });
+    return {
+      findings,
+      meta: { format: 'unknown', recordCount: 0, annualSummary: {} },
+    };
+  }
+
+  const trimmed = text.trimStart();
+  const isJson =
+    filePath.toLowerCase().endsWith('.json') ||
+    trimmed.startsWith('{') ||
+    trimmed.startsWith('[');
+
+  let format = isJson ? 'json' : 'csv';
+  let records = [];
+  let topLevelEori = null;
+  let delimiter = null;
+
+  if (isJson) {
+    const parsed = parseJsonLedger(text);
+    if (parsed.error) {
+      pushFinding(findings, {
+        ruleId: 'CBAM-STRUCT-001',
+        ruleName: 'CBAM Ledger Structure',
+        severity: 'error',
+        line: 1,
+        message: parsed.error,
+        hint: 'Ensure valid JSON formatted as an array of import records or { declarant_eori?, imports: [...] }.',
+      });
+      return {
+        findings,
+        meta: { format, recordCount: 0, annualSummary: {} },
+      };
+    }
+    records = parsed.records;
+    topLevelEori = parsed.topLevelEori;
+  } else {
+    const parsed = parseCsvRecords(text);
+    delimiter = parsed.delimiter;
+    if (parsed.error) {
+      pushFinding(findings, {
+        ruleId: 'CBAM-STRUCT-001',
+        ruleName: 'CBAM Ledger Structure',
+        severity: 'error',
+        line: 1,
+        message: parsed.error,
+        hint: 'Include required columns: cn_code, import_date (or year), origin_country, and net_mass_tonnes (or net_mass_kg).',
+      });
+      return {
+        findings,
+        meta: { format, delimiter, recordCount: 0, annualSummary: {} },
+      };
+    }
+    records = parsed.records;
+  }
+
+  let ledgerValidEori = null;
+  if (topLevelEori !== null && topLevelEori !== undefined && String(topLevelEori).trim() !== '') {
+    const cleanTopEori = String(topLevelEori).trim().toUpperCase();
+    if (isValidEuEori(cleanTopEori)) {
+      ledgerValidEori = cleanTopEori;
+    } else {
+      pushFinding(findings, {
+        ruleId: 'CBAM-EORI-001',
+        ruleName: 'Declarant EORI Syntax',
+        severity: 'error',
+        line: 1,
+        message: `Invalid top-level declarant_eori "${topLevelEori}".`,
+        hint: 'Provide a valid EU EORI: 2-letter EU Member State code followed by 1 to 15 alphanumeric characters (e.g. DE123456789012345).',
+      });
+    }
+  }
+
+  const parsedEntries = [];
+  const yearValidEori = new Map();
+
+  for (const rec of records) {
+    const { line, data } = rec;
+
+    // 1. EORI validation on row (if provided)
+    let rowValidEori = null;
+    const rawEori = data.declarant_eori;
+    if (rawEori !== undefined && rawEori !== null && String(rawEori).trim() !== '') {
+      const cleanEori = String(rawEori).trim().toUpperCase();
+      if (isValidEuEori(cleanEori)) {
+        rowValidEori = cleanEori;
+      } else {
+        pushFinding(findings, {
+          ruleId: 'CBAM-EORI-001',
+          ruleName: 'Declarant EORI Syntax',
+          severity: 'error',
+          line,
+          message: `Invalid declarant_eori "${rawEori}".`,
+          hint: 'Use a valid EU EORI (2-letter EU Member State code + 1–15 alphanumeric characters).',
+        });
+      }
+    }
+
+    // 2. CN code validation & Annex I classification
+    const cn8 = normalizeCnCode(data.cn_code);
+    let sector = null;
+    if (!/^\d{8}$/.test(cn8)) {
+      pushFinding(findings, {
+        ruleId: 'CBAM-CN-001',
+        ruleName: 'CN 8-Digit Code Format',
+        severity: 'error',
+        line,
+        message: `Invalid 8-digit CN code "${data.cn_code ?? ''}".`,
+        hint: 'Provide a strict 8-digit EU Combined Nomenclature code (e.g. 72081000 or 7208.10.00).',
+      });
+    } else {
+      sector = classifyCbamCn(cn8);
+      if (sector === null) {
+        pushFinding(findings, {
+          ruleId: 'CBAM-CN-002',
+          ruleName: 'Non-Annex I CN Code',
+          severity: 'note',
+          line,
+          message: `CN code ${cn8} is outside EU CBAM Annex I scope and excluded from the 50-tonne threshold.`,
+          hint: 'Verify whether this tariff line is intentionally outside CBAM Annex I.',
+        });
+      }
+    }
+
+    // 3. Origin country validation & EU/EFTA exemption
+    const rawOrigin = data.origin_country;
+    const origin = rawOrigin === undefined || rawOrigin === null ? '' : String(rawOrigin).trim().toUpperCase();
+    let isExemptOrigin = false;
+    if (!/^[A-Z]{2}$/.test(origin)) {
+      pushFinding(findings, {
+        ruleId: 'CBAM-ORIG-002',
+        ruleName: 'Origin Country ISO Code',
+        severity: 'error',
+        line,
+        message: `Invalid origin_country "${rawOrigin ?? ''}". Expected 2-letter uppercase ISO 3166-1 alpha-2 code.`,
+        hint: 'Use a valid 2-letter country code such as CN, TR, IN, US, or DE.',
+      });
+    } else if (CBAM_EXEMPT_COUNTRIES.has(origin)) {
+      isExemptOrigin = true;
+      pushFinding(findings, {
+        ruleId: 'CBAM-ORIG-001',
+        ruleName: 'CBAM-Exempt Origin Territory',
+        severity: 'note',
+        line,
+        message: `Origin country ${origin} is an EU/EFTA ETS-linked territory exempt from CBAM and excluded from the 50-tonne threshold.`,
+        hint: 'Retain proof of non-preferential origin for customs audit.',
+      });
+    }
+
+    // 4. Import date / year validation
+    const dateCheck = parseImportYear(data.import_date, data.year);
+    if (!dateCheck.valid) {
+      pushFinding(findings, {
+        ruleId: 'CBAM-DATE-001',
+        ruleName: 'Import Date / Year Validation',
+        severity: 'error',
+        line,
+        message: dateCheck.reason,
+        hint: 'Provide a real calendar date (YYYY-MM-DD) or 4-digit year within 2023–2099.',
+      });
+    }
+
+    if (dateCheck.valid && rowValidEori && !yearValidEori.has(dateCheck.year)) {
+      yearValidEori.set(dateCheck.year, rowValidEori);
+    }
+
+    // 5. Net mass (or MWh for electricity) exact BigInt validation
+    let scaledTonnes = null;
+    if (sector === 'electricity') {
+      const hasMwh = data.quantity_mwh !== undefined && data.quantity_mwh !== null && String(data.quantity_mwh).trim() !== '';
+      if (hasMwh) {
+        const mwhCheck = parsePositiveMwh(data.quantity_mwh);
+        if (!mwhCheck.valid) {
+          pushFinding(findings, {
+            ruleId: 'CBAM-MASS-001',
+            ruleName: 'Net Mass / Quantity Validation',
+            severity: 'error',
+            line,
+            message: mwhCheck.reason,
+            hint: 'Specify electricity import quantity_mwh as a positive decimal number.',
+          });
+        }
+      } else {
+        const massCheck = parsePositiveMass(data.net_mass_tonnes, data.net_mass_kg);
+        if (!massCheck.valid) {
+          pushFinding(findings, {
+            ruleId: 'CBAM-MASS-001',
+            ruleName: 'Net Mass / Quantity Validation',
+            severity: 'error',
+            line,
+            message: 'Electricity import (CN 27160000) requires positive quantity_mwh (or net_mass_tonnes/net_mass_kg).',
+            hint: 'Provide quantity_mwh > 0 for electricity imports.',
+          });
+        } else {
+          scaledTonnes = massCheck.scaledTonnes;
+        }
+      }
+    } else {
+      const massCheck = parsePositiveMass(data.net_mass_tonnes, data.net_mass_kg);
+      if (!massCheck.valid) {
+        pushFinding(findings, {
+          ruleId: 'CBAM-MASS-001',
+          ruleName: 'Net Mass / Quantity Validation',
+          severity: 'error',
+          line,
+          message: massCheck.reason,
+          hint: 'Provide net_mass_tonnes > 0 or net_mass_kg > 0 as a plain decimal number.',
+        });
+      } else {
+        scaledTonnes = massCheck.scaledTonnes;
+      }
+    }
+
+    // 6. Emissions basis & (EU) 2025/2621 default-value markup check (in-scope non-exempt only)
+    if (sector !== null && !isExemptOrigin) {
+      const basisRaw = data.emissions_basis === undefined || data.emissions_basis === null
+        ? ''
+        : String(data.emissions_basis).trim().toLowerCase();
+      const seeRaw = data.actual_see === undefined || data.actual_see === null
+        ? ''
+        : String(data.actual_see).trim();
+      const verifierRaw = data.verifier_accreditation === undefined || data.verifier_accreditation === null
+        ? ''
+        : String(data.verifier_accreditation).trim();
+
+      if (basisRaw && basisRaw !== 'default' && basisRaw !== 'actual') {
+        pushFinding(findings, {
+          ruleId: 'CBAM-EMI-001',
+          ruleName: 'Actual Emissions Verification Data',
+          severity: 'error',
+          line,
+          message: `Invalid emissions_basis "${data.emissions_basis}". Expected "default" or "actual".`,
+          hint: 'Set emissions_basis to "actual" (with actual_see and verifier_accreditation) or "default".',
+        });
+      } else if (basisRaw === 'actual' || (!basisRaw && seeRaw !== '')) {
+        const parsedSee = parseDecimal(seeRaw, { decimalSep: '.' });
+        const problems = [];
+        if (parsedSee === null || parsedSee < ZERO) {
+          problems.push(`missing or invalid actual_see "${seeRaw}" (must be numeric >= 0)`);
+        }
+        if (!verifierRaw) {
+          problems.push('missing verifier_accreditation');
+        }
+        if (problems.length > 0) {
+          pushFinding(findings, {
+            ruleId: 'CBAM-EMI-001',
+            ruleName: 'Actual Emissions Verification Data',
+            severity: 'error',
+            line,
+            message: `Actual emissions declaration incomplete: ${problems.join('; ')}.`,
+            hint: 'Provide verified actual_see (>= 0 tCO2e/t) and accredited verifier_accreditation, or switch emissions_basis to "default".',
+          });
+        }
+      } else if (dateCheck.valid && dateCheck.year >= 2026) {
+        const markup = getDefaultMarkupPercent(dateCheck.year, sector);
+        const fertNote = sector === 'fertilizers'
+          ? ' (fertilizers phased 1% markup under (EU) 2025/2621)'
+          : '';
+        pushFinding(findings, {
+          ruleId: 'CBAM-DEF-001',
+          ruleName: '(EU) 2025/2621 Default-Value Markup',
+          severity: 'warning',
+          line,
+          message: `Year ${dateCheck.year} ${sector} import (CN ${cn8}) uses default emissions values subject to +${markup}% markup under (EU) 2025/2621${fertNote}.`,
+          hint: 'Collect installation-level verified actual_see with verifier_accreditation to avoid default-value markups.',
+        });
+      }
+    }
+
+    parsedEntries.push({
+      line,
+      cn8,
+      sector,
+      origin,
+      isExemptOrigin,
+      year: dateCheck.valid ? dateCheck.year : null,
+      scaledTonnes,
+      rowValidEori,
+    });
+  }
+
+  // 7. Annual aggregation for (EU) 2025/2083 50t de minimis & non-exempt electricity/hydrogen
+  const byYear = new Map();
+  const ensureYear = (year) => {
+    if (!byYear.has(year)) {
+      byYear.set(year, {
+        totalMassScaled: ZERO,
+        sectorsScaled: new Map(),
+        hasNonExemptSector: false,
+        firstLine: null,
+      });
+    }
+    return byYear.get(year);
+  };
+
+  for (const entry of parsedEntries) {
+    if (entry.sector === null || entry.isExemptOrigin) continue;
+
+    const effectiveEori = entry.rowValidEori ||
+      (entry.year !== null ? yearValidEori.get(entry.year) : null) ||
+      ledgerValidEori;
+
+    if (NON_EXEMPT_SECTORS.has(entry.sector)) {
+      const severity = effectiveEori ? 'warning' : 'error';
+      pushFinding(findings, {
+        ruleId: 'CBAM-THR-002',
+        ruleName: 'Non-Exempt CBAM Sector (Electricity / Hydrogen)',
+        severity,
+        line: entry.line,
+        message: `${entry.sector} import (CN ${entry.cn8}) is NOT eligible for the (EU) 2025/2083 50-tonne de minimis exemption and requires Authorized CBAM Declarant reporting regardless of volume${effectiveEori ? ` (EORI ${effectiveEori} recorded)` : ' (missing valid declarant_eori)'}.`,
+        hint: effectiveEori
+          ? 'Include this import in the annual CBAM declaration and certificate surrender regardless of mass.'
+          : 'Obtain and provide an Authorized CBAM Declarant EORI (declarant_eori) before importing electricity or hydrogen.',
+      });
+    }
+
+    if (entry.year === null) continue;
+    const agg = ensureYear(entry.year);
+    if (agg.firstLine === null) agg.firstLine = entry.line;
+
+    if (NON_EXEMPT_SECTORS.has(entry.sector)) {
+      agg.hasNonExemptSector = true;
+      if (!agg.sectorsScaled.has(entry.sector)) {
+        agg.sectorsScaled.set(entry.sector, ZERO);
+      }
+      if (entry.scaledTonnes !== null) {
+        agg.sectorsScaled.set(
+          entry.sector,
+          agg.sectorsScaled.get(entry.sector) + entry.scaledTonnes
+        );
+      }
+    } else if (MASS_SECTORS.has(entry.sector) && entry.scaledTonnes !== null) {
+      agg.totalMassScaled += entry.scaledTonnes;
+      agg.sectorsScaled.set(
+        entry.sector,
+        (agg.sectorsScaled.get(entry.sector) || ZERO) + entry.scaledTonnes
+      );
+    }
+  }
+
+  const annualSummary = {};
+  const sortedYears = Array.from(byYear.keys()).sort((a, b) => a - b);
+
+  for (const year of sortedYears) {
+    const agg = byYear.get(year);
+    const totalMassTonnes = formatDecimal(agg.totalMassScaled, 4);
+    const effectiveEori = yearValidEori.get(year) || ledgerValidEori;
+    const sectors = {};
+    for (const [sec, mass] of agg.sectorsScaled.entries()) {
+      sectors[sec] = formatDecimal(mass, 4);
+    }
+
+    let thresholdStatus;
+    if (agg.totalMassScaled >= DE_MINIMIS_THRESHOLD) {
+      thresholdStatus = 'exceeded';
+      if (!effectiveEori) {
+        pushFinding(findings, {
+          ruleId: 'CBAM-THR-001',
+          ruleName: '(EU) 2025/2083 50-Tonne De Minimis Threshold',
+          severity: 'error',
+          line: agg.firstLine || 1,
+          message: `Year ${year} cumulative CBAM mass (${totalMassTonnes} t) meets or exceeds the 50.0000 t (EU) 2025/2083 annual de minimis threshold without a valid Authorized CBAM Declarant EORI.`,
+          hint: 'Register as an Authorized CBAM Declarant, populate declarant_eori, and execute annual CBAM declaration and certificate surrender.',
+        });
+      } else {
+        pushFinding(findings, {
+          ruleId: 'CBAM-THR-001',
+          ruleName: '(EU) 2025/2083 50-Tonne De Minimis Threshold',
+          severity: 'note',
+          line: agg.firstLine || 1,
+          message: `Year ${year} cumulative CBAM mass (${totalMassTonnes} t) exceeds the 50.0000 t (EU) 2025/2083 threshold; Authorized CBAM Declarant EORI ${effectiveEori} is present.`,
+          hint: 'Proceed with annual CBAM declaration and certificate surrender for this reporting year.',
+        });
+      }
+    } else if (agg.totalMassScaled >= DE_MINIMIS_WARNING) {
+      thresholdStatus = 'approaching';
+      pushFinding(findings, {
+        ruleId: 'CBAM-THR-003',
+        ruleName: 'Approaching 50-Tonne De Minimis Threshold',
+        severity: 'warning',
+        line: agg.firstLine || 1,
+        message: `Year ${year} cumulative CBAM mass (${totalMassTonnes} t) has reached >=80% of the 50.0000 t (EU) 2025/2083 annual de minimis threshold.`,
+        hint: 'Monitor remaining annual shipments and initiate Authorized CBAM Declarant EORI onboarding before crossing 50.0000 t.',
+      });
+    } else {
+      thresholdStatus = agg.hasNonExemptSector ? 'non_exempt_sector' : 'exempt';
+    }
+
+    annualSummary[String(year)] = {
+      totalMassTonnes,
+      thresholdStatus,
+      hasNonExemptSector: agg.hasNonExemptSector,
+      sectors,
+    };
+  }
+
+  return {
+    findings,
+    meta: {
+      format,
+      ...(delimiter ? { delimiter } : {}),
+      recordCount: records.length,
+      annualSummary,
+    },
+  };
+}

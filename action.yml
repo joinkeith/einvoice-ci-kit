@@ -1,5 +1,5 @@
-name: 'Pan-European Financial Compliance Lint (E-Invoice, DATEV, camt.053, FEC & QR-bill)'
-description: 'Zero-dependency CI linter & SARIF 2.1.0 GitHub Code Scanning gate for XRechnung 3.0.2 (CII & UBL 2.1), Peppol BIS 3.0, ZUGFeRD 2.3, DATEV EXTF v700/v13, ISO 20022 camt.053, French DGFiP FEC, Swiss SIX SPS v2.4 QR-bill, and QuickBooks QBO/OFX.'
+name: 'EU & US Financial Compliance Lint (8-in-1 Zero-Dependency SARIF 2.1.0 Gate)'
+description: 'Zero-dependency CI linter & SARIF 2.1.0 GitHub Code Scanning gate for XRechnung/Peppol/ZUGFeRD, DATEV EXTF, ISO 20022 camt.053, French DGFiP FEC, Swiss SIX QR-bill, EU CBAM (EU) 2025/2083, US NACHA ACH, US IRS 1099 / SSA EFW2, and QuickBooks QBO/OFX.'
 author: 'JoinKeith'
 
 branding:
@@ -8,11 +8,11 @@ branding:
 
 inputs:
   paths:
-    description: 'Comma- or newline-separated file/directory paths to lint (.xml, .csv, .extf, .pdf, .camt, .fec, .txt, .tsv, .spc, .qrbill, .json, .qbo, .ofx).'
+    description: 'Comma- or newline-separated file/directory paths to lint (.xml, .csv, .extf, .pdf, .camt, .fec, .txt, .tsv, .spc, .qrbill, .json, .ach, .nacha, .efw2, .w2, .qbo, .ofx).'
     required: true
     default: '.'
   mode:
-    description: 'Force detector mode: auto | cii | ubl | datev | pdf | camt053 | fec | qrbill | qbo.'
+    description: 'Force detector mode: auto | cii | ubl | datev | pdf | camt053 | fec | qrbill | cbam | nacha | iris | qbo.'
     required: false
     default: 'auto'
   format:

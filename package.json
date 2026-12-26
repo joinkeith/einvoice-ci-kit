@@ -1,7 +1,7 @@
 {
   "name": "einvoice-ci-kit",
-  "version": "1.2.0",
-  "description": "Zero-dependency Pan-European financial compliance CI/CD suite & GitHub Action (SARIF 2.1.0): XRechnung 3.0.2 (CII & UBL 2.1), Peppol BIS 3.0, ZUGFeRD 2.3, DATEV EXTF v700/v13, French DGFiP FEC, Swiss SIX SPS v2.4 QR-bill, ISO 20022 camt.053, and QuickBooks QBO/OFX/CSV.",
+  "version": "1.3.0",
+  "description": "Zero-dependency 8-in-1 EU & US financial compliance CI/CD suite & GitHub Action (SARIF 2.1.0): XRechnung/Peppol/ZUGFeRD, DATEV EXTF, ISO 20022 camt.053, French DGFiP FEC, Swiss SIX QR-bill, EU CBAM, US NACHA ACH, US IRS 1099/SSA EFW2, and QuickBooks QBO/OFX.",
   "type": "module",
   "license": "MIT",
   "author": "JoinKeith <support@joinkeith.com>",
@@ -31,6 +31,12 @@
     "qrbill",
     "swiss-qr",
     "six-sps",
+    "cbam",
+    "nacha",
+    "ach",
+    "irs-1099",
+    "efw2",
+    "obbba",
     "einvoice",
     "pdf-a3",
     "qbo",
@@ -51,6 +57,9 @@
     "camt053-lint": "./bin/camt053-lint.mjs",
     "fec-lint": "./bin/fec-lint.mjs",
     "qrbill-lint": "./bin/qrbill-lint.mjs",
+    "cbam-lint": "./bin/cbam-lint.mjs",
+    "nacha-lint": "./bin/nacha-lint.mjs",
+    "iris-lint": "./bin/iris-lint.mjs",
     "qbo-ofxlint": "./bin/qbo-ofxlint.mjs"
   },
   "main": "./src/index.mjs",
@@ -60,6 +69,9 @@
     "./camt": "./src/camt/engine.mjs",
     "./fec": "./src/fec/engine.mjs",
     "./qrbill": "./src/qrbill/engine.mjs",
+    "./cbam": "./src/cbam/engine.mjs",
+    "./nacha": "./src/nacha/engine.mjs",
+    "./iris": "./src/iris/engine.mjs",
     "./qbo": "./src/qbo/engine.mjs"
   },
   "files": [
@@ -75,6 +87,6 @@
     "bench": "node scripts/benchmark.mjs",
     "fixtures": "node scripts/generate-fixtures.mjs",
     "verify:kosit": "node scripts/verify-against-kosit.mjs",
-    "lint:self": "node bin/kosit-zugferd-lint.mjs test/fixtures/valid-xrechnung-302.xml test/fixtures/valid-xrechnung-302-ubl.xml test/fixtures/valid-peppol-be-ubl.xml test/fixtures/valid-zugferd-hybrid.pdf && node bin/datev-lint.mjs test/fixtures/valid-datev-extf.csv && node bin/camt053-lint.mjs test/fixtures/valid-camt053-v08.xml && node bin/fec-lint.mjs test/fixtures/valid-dgfip-fec.txt && node bin/qrbill-lint.mjs test/fixtures/valid-swiss-qrbill.spc && node bin/qbo-ofxlint.mjs test/fixtures/valid-chase.qbo test/fixtures/valid-bank.csv"
+    "lint:self": "node bin/kosit-zugferd-lint.mjs test/fixtures/valid-xrechnung-302.xml test/fixtures/valid-xrechnung-302-ubl.xml test/fixtures/valid-peppol-be-ubl.xml test/fixtures/valid-zugferd-hybrid.pdf && node bin/datev-lint.mjs test/fixtures/valid-datev-extf.csv && node bin/camt053-lint.mjs test/fixtures/valid-camt053-v08.xml && node bin/fec-lint.mjs test/fixtures/valid-dgfip-fec.txt && node bin/qrbill-lint.mjs test/fixtures/valid-swiss-qrbill.spc && node bin/cbam-lint.mjs test/fixtures/valid-cbam-ledger.csv && node bin/nacha-lint.mjs test/fixtures/valid-nacha.ach && node bin/iris-lint.mjs test/fixtures/valid-iris-1099.csv test/fixtures/valid-ssa.efw2 && node bin/qbo-ofxlint.mjs test/fixtures/valid-chase.qbo test/fixtures/valid-bank.csv"
   }
 }

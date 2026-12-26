@@ -35,6 +35,27 @@ export const PROMO_LINKS = {
     markdownFooter:
       '> **Next step:** Migrate Type K -> S addresses and generate SIX SPS v2.4 Swiss QR-bills locally at [qrbill.joinkeith.com](https://qrbill.joinkeith.com/).',
   },
+  cbam: {
+    web: 'https://cbam.joinkeith.com/',
+    textFooter:
+      'Tip: Calculate EU CBAM (EU) 2025/2083 50t thresholds & (EU) 2025/2621 default-value markups locally at https://cbam.joinkeith.com/',
+    markdownFooter:
+      '> **Next step:** Inspect EU CBAM CN codes, 50t de minimis thresholds & 2026 default markups locally at [cbam.joinkeith.com](https://cbam.joinkeith.com/).',
+  },
+  nacha: {
+    web: 'https://nacha.joinkeith.com/',
+    textFooter:
+      'Tip: Inspect & repair 94-char US NACHA ACH files, ABA routing, Entry Hash & 2026 fraud rules locally at https://nacha.joinkeith.com/',
+    markdownFooter:
+      '> **Next step:** Inspect & repair US NACHA ACH files visually in your browser at [nacha.joinkeith.com](https://nacha.joinkeith.com/).',
+  },
+  iris: {
+    web: 'https://iris.joinkeith.com/',
+    textFooter:
+      'Tip: Validate US IRS 1099-NEC/MISC/K (TY2026 OBBBA) & SSA EFW2 W-2 filings locally with zero upload at https://iris.joinkeith.com/',
+    markdownFooter:
+      '> **Next step:** Validate & prepare IRS 1099 / SSA EFW2 filings locally in your browser at [iris.joinkeith.com](https://iris.joinkeith.com/).',
+  },
 };
 
 /**

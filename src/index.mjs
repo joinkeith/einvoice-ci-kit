@@ -1,5 +1,5 @@
 /**
- * Public programmatic entry point for einvoice-ci-kit v1.2.0.
+ * Public programmatic entry point for einvoice-ci-kit v1.3.0 (8-in-1 EU & US Compliance Suite).
  */
 
 export {
@@ -47,6 +47,39 @@ export {
   classifySwissIban,
   formatReport as formatQrBillReport,
 } from './qrbill/engine.mjs';
+
+export {
+  lintBuffer as lintCbamBufferWithMeta,
+  lintFile as lintCbamFile,
+  lintFiles as lintCbamFiles,
+  lintCbamBuffer,
+  classifyCbamCn,
+  normalizeCnCode,
+  isValidEuEori,
+  getDefaultMarkupPercent,
+  formatReport as formatCbamReport,
+} from './cbam/engine.mjs';
+
+export {
+  lintBuffer as lintNachaBufferWithMeta,
+  lintFile as lintNachaFile,
+  lintFiles as lintNachaFiles,
+  lintNachaBuffer,
+  validateAbaRouting,
+  computeAbaCheckDigit,
+  formatReport as formatNachaReport,
+} from './nacha/engine.mjs';
+
+export {
+  lintBuffer as lintIrisBufferWithMeta,
+  lintFile as lintIrisFile,
+  lintFiles as lintIrisFiles,
+  lintIris1099Csv,
+  lintEfw2,
+  validateTin,
+  detectIrisMode,
+  formatReport as formatIrisReport,
+} from './iris/engine.mjs';
 
 export {
   detectFileFormat as detectQboFormat,

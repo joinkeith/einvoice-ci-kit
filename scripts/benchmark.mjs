@@ -140,6 +140,51 @@ async function run() {
     // qrbill module not yet built
   }
 
+  // Dynamically include EU CBAM, US NACHA ACH, and US IRS 1099/EFW2 benchmarks
+  try {
+    const { lintCbamBuffer } = await import('../src/cbam/rules-cbam.mjs');
+    const cbamHdr = 'cn_code,import_date,origin_country,net_mass_tonnes,emissions_basis,actual_see,verifier_accreditation,declarant_eori';
+    const cbamRows = Array.from({ length: 200 }, (_, i) =>
+      `72081000,2026-06-${String((i % 28) + 1).padStart(2, '0')},TR,0.2000,actual,1.85,DAkkS-01,DE123456789012345`
+    );
+    const cbamBuf = Buffer.from([cbamHdr, ...cbamRows].join('\n') + '\n', 'utf8');
+    results.push(bench('EU CBAM (EU) 2025/2083 Ledger (200 import rows)', 80, () => lintCbamBuffer(cbamBuf)));
+  } catch {
+    // cbam module not yet built
+  }
+
+  try {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const { lintNachaBuffer } = await import('../src/nacha/rules-nacha.mjs');
+    const nachaPath = path.resolve(new URL('../test/fixtures/valid-nacha.ach', import.meta.url).pathname);
+    if (fs.existsSync(nachaPath)) {
+      const nachaBuf = fs.readFileSync(nachaPath);
+      results.push(bench('US NACHA ACH 94-char Fixed-Width (single batch)', 500, () => lintNachaBuffer(nachaBuf)));
+    }
+  } catch {
+    // nacha module not yet built
+  }
+
+  try {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const { lintIris1099Csv, lintEfw2 } = await import('../src/iris/rules-iris.mjs');
+    const efw2Path = path.resolve(new URL('../test/fixtures/valid-ssa.efw2', import.meta.url).pathname);
+    if (fs.existsSync(efw2Path)) {
+      const efw2Text = fs.readFileSync(efw2Path, 'utf8');
+      results.push(bench('US SSA EFW2 512-char Fixed-Width W-2', 500, () => lintEfw2(efw2Text)));
+    }
+    const irisHdr = 'form_type,tax_year,payer_tin,payer_name,recipient_tin,recipient_tin_type,recipient_name,recipient_state,recipient_zip,amount,federal_tax_withheld';
+    const irisRows = Array.from({ length: 200 }, (_, i) =>
+      `1099-NEC,2026,12-3456789,Acme LLC,234-56-${String(1000 + i).padStart(4, '0')},SSN,Vendor ${i},CA,94107,2500.00,0.00`
+    );
+    const irisCsv = [irisHdr, ...irisRows].join('\n') + '\n';
+    results.push(bench('US IRS IRIS 1099-NEC CSV (200 payees, TY2026 OBBBA)', 80, () => lintIris1099Csv(irisCsv)));
+  } catch {
+    // iris module not yet built
+  }
+
   console.log(`Node ${process.version} | ${process.platform}/${process.arch} | Zero external dependencies`);
   console.log('');
   console.log('| Benchmark | Iterations | p50 (ms) | p95 (ms) | Throughput (ops/s) |');

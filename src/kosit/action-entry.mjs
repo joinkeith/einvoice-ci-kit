@@ -1,18 +1,17 @@
 #!/usr/bin/env node
 /**
- * GitHub Action runtime entry point for einvoice-ci-kit (Node 20+).
- * Unified Pan-European CI gate supporting:
- *   - XRechnung 3.0.2 / ZUGFeRD 2.3 CII XML
- *   - OASIS UBL 2.1 Invoice & CreditNote / Peppol BIS Billing 3.0
+ * GitHub Action runtime entry point for einvoice-ci-kit v1.3.0 (Node 20+).
+ * Unified 8-in-1 EU & US compliance gate supporting:
+ *   - XRechnung 3.0.2 / ZUGFeRD 2.3 CII XML & OASIS UBL 2.1 / Peppol BIS 3.0
  *   - DATEV EXTF v700/v13 Buchungsstapel
  *   - Visual PDF vs Hidden XML anti-tampering
  *   - ISO 20022 camt.053 bank statements
  *   - French DGFiP 18-column FEC
  *   - Swiss SIX SPS v2.4 QR-bill (SPC 0200 / JSON)
+ *   - EU CBAM (EU) 2025/2083 import ledgers (CSV / JSON)
+ *   - US 94-char fixed-width NACHA ACH files
+ *   - US IRS IRIS 1099-NEC/MISC/K CSV & SSA EFW2 512-char W-2 files
  *   - QuickBooks QBO/OFX
- *
- * Writes SARIF 2.1.0 (for GitHub Code Scanning PR inline annotations), Markdown PR comment,
- * GITHUB_OUTPUT, GITHUB_STEP_SUMMARY, and exits non-zero when fail-on-error=true and errors > 0.
  */
 
 import fs from 'node:fs';
@@ -30,6 +29,9 @@ import { lintKositFile } from './engine.mjs';
 import { lintFile as lintCamt053File } from '../camt/engine.mjs';
 import { lintFile as lintFecFile } from '../fec/engine.mjs';
 import { lintFile as lintQrBillFile } from '../qrbill/engine.mjs';
+import { lintFile as lintCbamFile } from '../cbam/engine.mjs';
+import { lintFile as lintNachaFile } from '../nacha/engine.mjs';
+import { lintFile as lintIrisFile } from '../iris/engine.mjs';
 import { lintFile as lintQboFile } from '../qbo/engine.mjs';
 
 export const ACTION_ALLOWED_EXTENSIONS = new Set([
@@ -44,12 +46,29 @@ export const ACTION_ALLOWED_EXTENSIONS = new Set([
   '.spc',
   '.qrbill',
   '.json',
+  '.ach',
+  '.nacha',
+  '.efw2',
+  '.w2',
   '.qbo',
   '.ofx',
   '.qfx',
 ]);
 
-const VALID_MODES = new Set(['auto', 'cii', 'ubl', 'datev', 'pdf', 'camt053', 'fec', 'qrbill', 'qbo']);
+const VALID_MODES = new Set([
+  'auto',
+  'cii',
+  'ubl',
+  'datev',
+  'pdf',
+  'camt053',
+  'fec',
+  'qrbill',
+  'cbam',
+  'nacha',
+  'iris',
+  'qbo',
+]);
 
 function getInput(name, fallback = '') {
   const key = `INPUT_${name.replace(/[^A-Za-z0-9_]/g, '_').toUpperCase()}`;
@@ -70,7 +89,7 @@ function appendOutput(filePath, key, value) {
 }
 
 /**
- * Auto-detect which Pan-European compliance engine should lint a file.
+ * Auto-detect which compliance engine should lint a file.
  * @param {string} filePath
  * @param {string} forcedMode
  */
@@ -81,27 +100,44 @@ export function resolveActionEngine(filePath, forcedMode = 'auto') {
   if (ext === '.extf') return 'datev';
   if (ext === '.camt') return 'camt053';
   if (ext === '.fec' || ext === '.tsv') return 'fec';
-  if (ext === '.spc' || ext === '.qrbill' || ext === '.json') return 'qrbill';
+  if (ext === '.spc' || ext === '.qrbill') return 'qrbill';
+  if (ext === '.ach' || ext === '.nacha') return 'nacha';
+  if (ext === '.efw2' || ext === '.w2') return 'iris';
   if (ext === '.qbo' || ext === '.ofx' || ext === '.qfx') return 'qbo';
 
   const buf = fs.readFileSync(filePath);
-  const head = buf.subarray(0, 2048).toString('utf8').replace(/^\uFEFF/, '').trimStart();
+  const head = buf.subarray(0, 2048).toString('utf8').replace(/^\uFEFF/, '');
+  const trimmed = head.trimStart();
+  const firstLine = head.split(/\r\n|\n|\r/)[0] || '';
 
   if (ext === '.xml') {
-    if (head.includes('camt.053') || head.includes('BkToCstmrStmt')) return 'camt053';
+    if (trimmed.includes('camt.053') || trimmed.includes('BkToCstmrStmt')) return 'camt053';
     return 'auto'; // delegates to kosit-zugferd-lint CII vs UBL auto-routing
   }
 
+  if (ext === '.json') {
+    if (/"cn_code"|"cnCode"|"net_mass_tonnes"|"declarant_eori"/i.test(trimmed)) return 'cbam';
+    return 'qrbill';
+  }
+
   if (ext === '.txt') {
-    if (/^SPC\r?\n0200\r?\n/.test(head)) return 'qrbill';
-    if (/JournalCode[\t|]JournalLib/i.test(head)) return 'fec';
-    if (head.includes('"EXTF";') || head.includes('"DTVF";')) return 'datev';
+    if (/^SPC\r?\n0200\r?\n/.test(trimmed)) return 'qrbill';
+    if (firstLine.startsWith('RA') && firstLine.length >= 480 && !firstLine.includes(',')) return 'iris';
+    if (firstLine.startsWith('101') && firstLine.length === 94) return 'nacha';
+    if (/JournalCode[\t|]JournalLib/i.test(trimmed)) return 'fec';
+    if (trimmed.includes('"EXTF";') || trimmed.includes('"DTVF";')) return 'datev';
     return 'fec';
   }
 
   if (ext === '.csv') {
-    if (/JournalCode[\t|]JournalLib/i.test(head)) return 'fec';
-    if (head.includes('"EXTF";') || head.includes('"DTVF";')) return 'datev';
+    if (/JournalCode[\t|]JournalLib/i.test(trimmed)) return 'fec';
+    if (trimmed.includes('"EXTF";') || trimmed.includes('"DTVF";')) return 'datev';
+    if (/(?:^|[,;\s"])(?:cn_code|cncode|cn\s*code|net_mass_tonnes|net_mass_kg|emissions_basis)(?:[,;\s"]|$)/i.test(firstLine)) {
+      return 'cbam';
+    }
+    if (/(?:^|[,\s"])(?:form_type|payer_tin|recipient_tin|nonemployee_compensation)(?:[,\s"]|$)/i.test(firstLine)) {
+      return 'iris';
+    }
     return 'datev';
   }
 
@@ -113,6 +149,9 @@ export function lintActionFile(filePath, opts = {}) {
   if (engine === 'camt053') return lintCamt053File(filePath);
   if (engine === 'fec') return lintFecFile(filePath);
   if (engine === 'qrbill') return lintQrBillFile(filePath);
+  if (engine === 'cbam') return lintCbamFile(filePath);
+  if (engine === 'nacha') return lintNachaFile(filePath);
+  if (engine === 'iris') return lintIrisFile(filePath);
   if (engine === 'qbo') return lintQboFile(filePath);
   return lintKositFile(filePath, {
     mode: engine === 'auto' ? 'auto' : engine,
@@ -184,7 +223,6 @@ export function runAction() {
     fs.writeFileSync(markdownOutput, md, 'utf8');
   }
 
-  // Emit workflow log output in requested format
   if (format === 'json') {
     process.stdout.write(formatJson(results, fmtOpts));
   } else if (format === 'sarif') {
@@ -195,7 +233,6 @@ export function runAction() {
     process.stdout.write(md);
   }
 
-  // Emit native GitHub Actions annotations for errors/warnings (capped at 50)
   let emitted = 0;
   for (const r of results) {
     for (const f of r.findings) {
