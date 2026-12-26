@@ -21,6 +21,20 @@ export const PROMO_LINKS = {
     markdownFooter:
       '> **Next step:** Batch-repair QBO/OFX files or convert PDF bank statements visually at [banklatch.joinkeith.com](https://banklatch.joinkeith.com/).',
   },
+  fec: {
+    web: 'https://fec.joinkeith.com/',
+    textFooter:
+      'Tip: Inspect French DGFiP FEC files visually with local zero-upload checks & repair workbench at https://fec.joinkeith.com/',
+    markdownFooter:
+      '> **Next step:** Inspect & reconcile French DGFiP FEC ledgers locally in your browser at [fec.joinkeith.com](https://fec.joinkeith.com/).',
+  },
+  qrbill: {
+    web: 'https://qrbill.joinkeith.com/',
+    textFooter:
+      'Tip: Migrate Type K -> S addresses and validate/generate Swiss SIX SPS v2.4 QR-bills locally at https://qrbill.joinkeith.com/',
+    markdownFooter:
+      '> **Next step:** Migrate Type K -> S addresses and generate SIX SPS v2.4 Swiss QR-bills locally at [qrbill.joinkeith.com](https://qrbill.joinkeith.com/).',
+  },
 };
 
 /**
@@ -129,7 +143,7 @@ export function formatJson(results, opts) {
           woocommercePlugin: PROMO_LINKS.kosit.woocommerce,
         }
       : {
-          webWorkbench: PROMO_LINKS.qbo.web,
+          webWorkbench: PROMO_LINKS[promoKey].web,
         };
   }
   return JSON.stringify(payload, null, 2) + '\n';
@@ -200,7 +214,7 @@ export function formatSarif(results, opts) {
           woocommercePlugin: PROMO_LINKS.kosit.woocommerce,
         }
       : {
-          webWorkbench: PROMO_LINKS.qbo.web,
+          webWorkbench: PROMO_LINKS[promoKey].web,
         };
   }
 

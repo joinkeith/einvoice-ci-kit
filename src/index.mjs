@@ -1,5 +1,5 @@
 /**
- * Public programmatic entry point for einvoice-ci-kit v1.1.0.
+ * Public programmatic entry point for einvoice-ci-kit v1.2.0.
  */
 
 export {
@@ -16,6 +16,39 @@ export {
 } from './kosit/engine.mjs';
 
 export {
+  lintBuffer as lintCamt053Buffer,
+  lintFile as lintCamt053File,
+  lintFiles as lintCamt053Files,
+  lintCamt053Xml,
+  formatSummaryCsv as formatCamt053SummaryCsv,
+  formatReport as formatCamt053Report,
+} from './camt/engine.mjs';
+
+export {
+  lintBuffer as lintFecBufferWithMeta,
+  lintFile as lintFecFile,
+  lintFiles as lintFecFiles,
+  lintFecBuffer,
+  formatReport as formatFecReport,
+  FEC_REQUIRED_COLUMNS,
+} from './fec/engine.mjs';
+
+export {
+  lintBuffer as lintQrBillBuffer,
+  lintFile as lintQrBillFile,
+  lintFiles as lintQrBillFiles,
+  lintQrBill,
+  lintSpcPayload,
+  lintJsonQrBill,
+  validateQrrMod10,
+  computeQrrCheckDigit,
+  validateIso11649Rf,
+  computeRfCheckDigits,
+  classifySwissIban,
+  formatReport as formatQrBillReport,
+} from './qrbill/engine.mjs';
+
+export {
   detectFileFormat as detectQboFormat,
   lintBuffer as lintQboBufferWithPreview,
   lintFile as lintQboFile,
@@ -26,15 +59,6 @@ export {
   buildCsvFixPreview,
   formatReport as formatQboReport,
 } from './qbo/engine.mjs';
-
-export {
-  lintBuffer as lintCamt053Buffer,
-  lintFile as lintCamt053File,
-  lintFiles as lintCamt053Files,
-  lintCamt053Xml,
-  formatSummaryCsv as formatCamt053SummaryCsv,
-  formatReport as formatCamt053Report,
-} from './camt/engine.mjs';
 
 export {
   formatText,

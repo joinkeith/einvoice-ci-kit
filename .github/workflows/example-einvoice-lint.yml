@@ -1,10 +1,13 @@
-name: E-Invoice & DATEV Compliance Gate
+name: Pan-European Financial Compliance Gate
 
 on:
   pull_request:
     paths:
       - 'invoices/**'
       - 'exports/**'
+      - 'statements/**'
+      - 'fec/**'
+      - 'qrbills/**'
 
 permissions:
   contents: read
@@ -12,24 +15,27 @@ permissions:
   pull-requests: write
 
 jobs:
-  einvoice-lint:
+  compliance-lint:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Run kosit-zugferd-lint
+      - name: Run einvoice-ci-kit (CII/UBL/Peppol, DATEV, camt.053, FEC, Swiss QR-bill)
         id: lint
         uses: joinkeith/einvoice-ci-kit@v1
         with:
           paths: |
             invoices/
             exports/datev/
+            statements/
+            fec/
+            qrbills/
           strict-german: 'true'
-          sarif-output: 'kosit-zugferd-lint.sarif'
-          markdown-output: 'kosit-report.md'
+          sarif-output: 'einvoice-ci-kit.sarif'
+          markdown-output: 'compliance-report.md'
           fail-on-error: 'true'
 
-      - name: Upload SARIF to GitHub Code Scanning
+      - name: Upload SARIF 2.1.0 to GitHub Code Scanning (PR inline annotations)
         if: always()
         uses: github/codeql-action/upload-sarif@v3
         with:
@@ -41,7 +47,7 @@ jobs:
         with:
           script: |
             const fs = require('node:fs');
-            const body = fs.readFileSync('kosit-report.md', 'utf8');
+            const body = fs.readFileSync('compliance-report.md', 'utf8');
             await github.rest.issues.createComment({
               owner: context.repo.owner,
               repo: context.repo.repo,

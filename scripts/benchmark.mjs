@@ -103,6 +103,43 @@ async function run() {
     // camt module not yet built
   }
 
+  // Dynamically include DGFiP FEC benchmark
+  try {
+    const { lintFecBuffer } = await import('../src/fec/rules-fec.mjs');
+    const hdr = [
+      'JournalCode', 'JournalLib', 'EcritureNum', 'EcritureDate', 'CompteNum', 'CompteLib',
+      'CompAuxNum', 'CompAuxLib', 'PieceRef', 'PieceDate', 'EcritureLib', 'Debit', 'Credit',
+      'EcritureLet', 'DateLet', 'ValidDate', 'Montantdevise', 'Idevise',
+    ].join('\t');
+    const fecRows = [];
+    for (let i = 1; i <= 500; i++) {
+      const num = String(i).padStart(6, '0');
+      fecRows.push(`VT\tVentes\t${num}\t20261215\t411000\tClients\t\t\tFA-${num}\t20261215\tFacture ${num}\t120,00\t0,00\t\t\t20261215\t\t`);
+      fecRows.push(`VT\tVentes\t${num}\t20261215\t706000\tVentes\t\t\tFA-${num}\t20261215\tFacture ${num}\t0,00\t120,00\t\t\t20261215\t\t`);
+    }
+    const fec1kBuf = Buffer.from([hdr, ...fecRows].join('\r\n') + '\r\n', 'utf8');
+    results.push(bench('French DGFiP FEC (1,000 rows, 500 entries, BigInt)', 40, () => lintFecBuffer(fec1kBuf)));
+  } catch {
+    // fec module not yet built
+  }
+
+  // Dynamically include Swiss SIX SPS v2.4 QR-bill benchmark
+  try {
+    const { lintQrBill, computeQrrCheckDigit } = await import('../src/qrbill/rules-qrbill.mjs');
+    const qrr27 = '21000000000313947143000901' + computeQrrCheckDigit('21000000000313947143000901');
+    const spc = [
+      'SPC', '0200', '1', 'CH4431999123000889012',
+      'S', 'Helvetia Precision AG', 'Bahnhofstrasse', '42', '8001', 'Zürich', 'CH',
+      '', '', '', '', '', '', '',
+      '1949.75', 'CHF',
+      'S', 'Alpen Logistics GmbH', 'Marktgasse', '15', '3011', 'Bern', 'CH',
+      'QRR', qrr27, 'Invoice INV-2026-042', 'EPD',
+    ].join('\r\n');
+    results.push(bench('Swiss SIX SPS v2.4 QR-bill (SPC 0200)', 500, () => lintQrBill(spc)));
+  } catch {
+    // qrbill module not yet built
+  }
+
   console.log(`Node ${process.version} | ${process.platform}/${process.arch} | Zero external dependencies`);
   console.log('');
   console.log('| Benchmark | Iterations | p50 (ms) | p95 (ms) | Throughput (ops/s) |');

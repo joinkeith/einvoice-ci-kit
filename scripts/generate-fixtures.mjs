@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { buildKositCompliantUblXml } from './verify-against-kosit.mjs';
+import { computeQrrCheckDigit } from '../src/qrbill/rules-qrbill.mjs';
 
 const FIX_DIR = path.resolve(new URL('../test/fixtures', import.meta.url).pathname);
 fs.mkdirSync(FIX_DIR, { recursive: true });
@@ -514,6 +515,53 @@ if (import.meta.url === `file://${process.argv[1]}`) {
 </Document>
 `;
   fs.writeFileSync(path.join(FIX_DIR, 'valid-camt053-v08.xml'), validCamt053, 'utf8');
+
+  // 13. Valid French DGFiP 18-column FEC (Tab-separated UTF-8)
+  const validFec = [
+    [
+      'JournalCode', 'JournalLib', 'EcritureNum', 'EcritureDate', 'CompteNum', 'CompteLib',
+      'CompAuxNum', 'CompAuxLib', 'PieceRef', 'PieceDate', 'EcritureLib', 'Debit', 'Credit',
+      'EcritureLet', 'DateLet', 'ValidDate', 'Montantdevise', 'Idevise',
+    ].join('\t'),
+    ['VT', 'Ventes', '000001', '20261201', '411000', 'Clients', 'CL01', 'Dupont SA', 'FA-2026-001', '20261201', 'Facture conseil', '1200,00', '0,00', 'AA', '20261210', '20261201', '', ''].join('\t'),
+    ['VT', 'Ventes', '000001', '20261201', '706000', 'Prestations de services', '', '', 'FA-2026-001', '20261201', 'Facture conseil', '0,00', '1000,00', '', '', '20261201', '', ''].join('\t'),
+    ['VT', 'Ventes', '000001', '20261201', '445710', 'TVA collectée', '', '', 'FA-2026-001', '20261201', 'TVA 20%', '0,00', '200,00', '', '', '20261201', '', ''].join('\t'),
+    ['BQ', 'Banque', '000002', '20261210', '512000', 'Banque principale', '', '', 'VIR-2026-001', '20261210', 'Règlement Dupont SA', '1200,00', '0,00', '', '', '20261210', '', ''].join('\t'),
+    ['BQ', 'Banque', '000002', '20261210', '411000', 'Clients', 'CL01', 'Dupont SA', 'VIR-2026-001', '20261210', 'Règlement Dupont SA', '0,00', '1200,00', 'AA', '20261210', '20261210', '', ''].join('\t'),
+  ].join('\r\n') + '\r\n';
+  fs.writeFileSync(path.join(FIX_DIR, 'valid-dgfip-fec.txt'), validFec, 'utf8');
+
+  // 14. Valid Swiss SIX SPS v2.4 QR-bill (SPC 0200, Type S structured address, QR-IBAN + 27-digit QRR)
+  const qrrBody26 = '21000000000313947143000901';
+  const qrr27 = qrrBody26 + computeQrrCheckDigit(qrrBody26);
+  const validQrBill = [
+    'SPC',
+    '0200',
+    '1',
+    'CH4431999123000889012',
+    'S',
+    'Helvetia Precision AG',
+    'Bahnhofstrasse',
+    '42',
+    '8001',
+    'Zürich',
+    'CH',
+    '', '', '', '', '', '', '',
+    '1949.75',
+    'CHF',
+    'S',
+    'Alpen Logistics GmbH',
+    'Marktgasse',
+    '15',
+    '3011',
+    'Bern',
+    'CH',
+    'QRR',
+    qrr27,
+    'Invoice INV-2026-042',
+    'EPD',
+  ].join('\r\n') + '\r\n';
+  fs.writeFileSync(path.join(FIX_DIR, 'valid-swiss-qrbill.spc'), validQrBill, 'utf8');
 
   console.log(`Generated fixtures in ${FIX_DIR}`);
 }

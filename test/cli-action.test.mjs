@@ -7,7 +7,10 @@ import { execFileSync, spawnSync } from 'node:child_process';
 
 const ROOT = path.resolve(new URL('..', import.meta.url).pathname);
 const KOSIT_BIN = path.join(ROOT, 'bin/kosit-zugferd-lint.mjs');
+const DATEV_BIN = path.join(ROOT, 'bin/datev-lint.mjs');
 const CAMT_BIN = path.join(ROOT, 'bin/camt053-lint.mjs');
+const FEC_BIN = path.join(ROOT, 'bin/fec-lint.mjs');
+const QRBILL_BIN = path.join(ROOT, 'bin/qrbill-lint.mjs');
 const QBO_BIN = path.join(ROOT, 'bin/qbo-ofxlint.mjs');
 const ACTION_ENTRY = path.join(ROOT, 'src/kosit/action-entry.mjs');
 const FIXTURES = path.join(ROOT, 'test/fixtures');
@@ -181,6 +184,12 @@ describe('kosit-zugferd-lint CLI & GitHub Action E2E', () => {
     const camt = api.lintCamt053File(path.join(FIXTURES, 'valid-camt053-v08.xml'));
     assert.equal(camt.findings.length, 0);
     assert.ok(api.formatCamt053SummaryCsv([camt]).includes('DE89370400440532013000'));
+    assert.equal(typeof api.lintFecFile, 'function');
+    assert.equal(typeof api.lintQrBillFile, 'function');
+    const fec = api.lintFecFile(path.join(FIXTURES, 'valid-dgfip-fec.txt'));
+    assert.equal(fec.findings.length, 0);
+    const qrb = api.lintQrBillFile(path.join(FIXTURES, 'valid-swiss-qrbill.spc'));
+    assert.equal(qrb.findings.length, 0);
   });
 
   it('12. kosit-zugferd-lint rejects unknown flags (--strict-germ, --badflag, --foo=bar, -z, -bad) and invalid --mode with exit 2', () => {
@@ -272,5 +281,80 @@ describe('kosit-zugferd-lint CLI & GitHub Action E2E', () => {
       path.join(FIXTURES, 'valid-chase.qbo'),
     ]);
     assert.equal(r3.status, 0, r3.stdout + r3.stderr);
+  });
+
+  it('16. datev-lint CLI supports text/json/sarif/markdown and strictly rejects unknown flags with exit 2', () => {
+    const validCsv = path.join(FIXTURES, 'valid-datev-extf.csv');
+    const badCsv = path.join(FIXTURES, 'invalid-datev-corrupt.csv');
+
+    const okRes = runCli(DATEV_BIN, ['--format', 'json', validCsv]);
+    assert.equal(okRes.status, 0, okRes.stdout + okRes.stderr);
+    assert.equal(JSON.parse(okRes.stdout).tool, 'datev-lint');
+
+    const sarifRes = runCli(DATEV_BIN, ['--format', 'sarif', badCsv]);
+    assert.equal(sarifRes.status, 1);
+    const sarif = JSON.parse(sarifRes.stdout);
+    assert.equal(sarif.version, '2.1.0');
+    assert.equal(sarif.runs[0].tool.driver.name, 'datev-lint');
+    assert.ok(sarif.runs[0].results.some((r) => r.ruleId === 'DATEV-ENC-001'));
+
+    for (const bad of [['--badflag', validCsv], ['--foo=bar', validCsv], ['-z', validCsv], ['--no-promo=1', validCsv]]) {
+      const r = runCli(DATEV_BIN, bad);
+      assert.equal(r.status, 2);
+      assert.ok(r.stderr.includes(bad[0].split('=')[0]));
+      assert.ok(r.stderr.includes('--help'));
+    }
+  });
+
+  it('17. all 5 European compliance CLIs emit valid SARIF 2.1.0 JSON via --format sarif', () => {
+    const checks = [
+      { bin: KOSIT_BIN, file: path.join(FIXTURES, 'valid-xrechnung-302.xml'), tool: 'kosit-zugferd-lint' },
+      { bin: DATEV_BIN, file: path.join(FIXTURES, 'valid-datev-extf.csv'), tool: 'datev-lint' },
+      { bin: CAMT_BIN, file: path.join(FIXTURES, 'valid-camt053-v08.xml'), tool: 'camt053-lint' },
+      { bin: FEC_BIN, file: path.join(FIXTURES, 'valid-dgfip-fec.txt'), tool: 'fec-lint' },
+      { bin: QRBILL_BIN, file: path.join(FIXTURES, 'valid-swiss-qrbill.spc'), tool: 'qrbill-lint' },
+    ];
+    for (const c of checks) {
+      const res = runCli(c.bin, ['--format', 'sarif', c.file]);
+      assert.equal(res.status, 0, `${c.tool} failed: ${res.stdout} ${res.stderr}`);
+      const sarif = JSON.parse(res.stdout);
+      assert.equal(sarif.version, '2.1.0');
+      assert.ok(sarif.$schema.includes('sarif-2.1.0'));
+      assert.equal(sarif.runs[0].tool.driver.name, c.tool);
+      assert.deepEqual(sarif.runs[0].results, []);
+    }
+  });
+
+  it('18. GitHub Action auto-routes all 5 Pan-EU formats in one run and produces unified SARIF 2.1.0', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'einvoice-action-v12-'));
+    try {
+      const sarifFile = path.join(tmpDir, 'pan-eu.sarif');
+      const ghOut = path.join(tmpDir, 'gh_out.txt');
+      fs.writeFileSync(ghOut, '', 'utf8');
+
+      const allFive = [
+        path.join(FIXTURES, 'valid-xrechnung-302-ubl.xml'),
+        path.join(FIXTURES, 'valid-datev-extf.csv'),
+        path.join(FIXTURES, 'valid-camt053-v08.xml'),
+        path.join(FIXTURES, 'valid-dgfip-fec.txt'),
+        path.join(FIXTURES, 'valid-swiss-qrbill.spc'),
+      ].join('\n');
+
+      const res = runCli(ACTION_ENTRY, [], {
+        INPUT_PATHS: allFive,
+        'INPUT_SARIF-OUTPUT': sarifFile,
+        'INPUT_FAIL-ON-ERROR': 'true',
+        GITHUB_OUTPUT: ghOut,
+      });
+      assert.equal(res.status, 0, res.stdout + res.stderr);
+      const out = fs.readFileSync(ghOut, 'utf8');
+      assert.ok(out.includes('passed=true'));
+      assert.ok(out.includes('files-scanned=5'));
+      const sarif = JSON.parse(fs.readFileSync(sarifFile, 'utf8'));
+      assert.equal(sarif.version, '2.1.0');
+      assert.equal(sarif.runs[0].results.length, 0);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

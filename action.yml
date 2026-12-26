@@ -1,5 +1,5 @@
-name: 'KoSIT ZUGFeRD, Peppol UBL & DATEV E-Invoice Lint'
-description: 'Zero-dependency CI linter for XRechnung 3.0.2 (CII & UBL 2.1), Peppol BIS Billing 3.0, ZUGFeRD 2.3, DATEV EXTF v700/v13, and PDF/XML anti-tampering.'
+name: 'Pan-European Financial Compliance Lint (E-Invoice, DATEV, camt.053, FEC & QR-bill)'
+description: 'Zero-dependency CI linter & SARIF 2.1.0 GitHub Code Scanning gate for XRechnung 3.0.2 (CII & UBL 2.1), Peppol BIS 3.0, ZUGFeRD 2.3, DATEV EXTF v700/v13, ISO 20022 camt.053, French DGFiP FEC, Swiss SIX SPS v2.4 QR-bill, and QuickBooks QBO/OFX.'
 author: 'JoinKeith'
 
 branding:
@@ -8,11 +8,11 @@ branding:
 
 inputs:
   paths:
-    description: 'Comma- or newline-separated file/directory paths to lint (.xml, .csv, .extf, .pdf).'
+    description: 'Comma- or newline-separated file/directory paths to lint (.xml, .csv, .extf, .pdf, .camt, .fec, .txt, .tsv, .spc, .qrbill, .json, .qbo, .ofx).'
     required: true
     default: '.'
   mode:
-    description: 'Force detector mode: auto | cii | ubl | datev | pdf.'
+    description: 'Force detector mode: auto | cii | ubl | datev | pdf | camt053 | fec | qrbill | qbo.'
     required: false
     default: 'auto'
   format:
@@ -20,9 +20,9 @@ inputs:
     required: false
     default: 'markdown'
   sarif-output:
-    description: 'File path to write SARIF 2.1.0 report for GitHub Code Scanning.'
+    description: 'File path to write SARIF 2.1.0 report for GitHub Code Scanning PR inline annotations.'
     required: false
-    default: 'kosit-zugferd-lint.sarif'
+    default: 'einvoice-ci-kit.sarif'
   markdown-output:
     description: 'Optional file path to write Markdown report for PR comments.'
     required: false
@@ -36,7 +36,7 @@ inputs:
     required: false
     default: 'false'
   xml:
-    description: 'Optional external CII XML path to cross-check against a detached PDF.'
+    description: 'Optional external CII/UBL XML path to cross-check against a detached PDF.'
     required: false
     default: ''
   fail-on-error:

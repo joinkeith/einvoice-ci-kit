@@ -1,0 +1,6 @@
+JournalCode	JournalLib	EcritureNum	EcritureDate	CompteNum	CompteLib	CompAuxNum	CompAuxLib	PieceRef	PieceDate	EcritureLib	Debit	Credit	EcritureLet	DateLet	ValidDate	Montantdevise	Idevise
+VT	Ventes	000001	20261201	411000	Clients	CL01	Dupont SA	FA-2026-001	20261201	Facture conseil	1200,00	0,00	AA	20261210	20261201		
+VT	Ventes	000001	20261201	706000	Prestations de services			FA-2026-001	20261201	Facture conseil	0,00	1000,00			20261201		
+VT	Ventes	000001	20261201	445710	TVA collectée			FA-2026-001	20261201	TVA 20%	0,00	200,00			20261201		
+BQ	Banque	000002	20261210	512000	Banque principale			VIR-2026-001	20261210	Règlement Dupont SA	1200,00	0,00			20261210		
+BQ	Banque	000002	20261210	411000	Clients	CL01	Dupont SA	VIR-2026-001	20261210	Règlement Dupont SA	0,00	1200,00	AA	20261210	20261210		
