@@ -8,12 +8,19 @@ import path from 'node:path';
 /**
  * Parse CLI argv into { flags, positionals }.
  * Supports --key=value, --key value, and boolean flags.
+ * When `booleanFlags` is provided, strictly enforces the allowlist of known options
+ * and throws on any unknown --flag, --flag=value, or -x option (fail-closed for CI safety).
+ *
  * @param {string[]} argv
- * @param {Set<string>} valueFlags
+ * @param {Set<string>} [valueFlags]
+ * @param {Set<string>|null} [booleanFlags]
  */
-export function parseCliArgs(argv, valueFlags = new Set()) {
+export function parseCliArgs(argv, valueFlags = new Set(), booleanFlags = null) {
   const flags = {};
   const positionals = [];
+  const strict = booleanFlags !== null;
+
+  const isAllowed = (key) => !strict || valueFlags.has(key) || booleanFlags.has(key);
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -25,9 +32,19 @@ export function parseCliArgs(argv, valueFlags = new Set()) {
       const eq = arg.indexOf('=');
       if (eq !== -1) {
         const key = arg.slice(2, eq);
-        flags[key] = arg.slice(eq + 1);
+        const val = arg.slice(eq + 1);
+        if (!key || !isAllowed(key)) {
+          throw new Error(`Unknown option: --${key}`);
+        }
+        if (strict && !valueFlags.has(key)) {
+          throw new Error(`Option --${key} does not take a value`);
+        }
+        flags[key] = val;
       } else {
         const key = arg.slice(2);
+        if (!key || !isAllowed(key)) {
+          throw new Error(`Unknown option: --${key}`);
+        }
         if (valueFlags.has(key)) {
           if (i + 1 >= argv.length) {
             throw new Error(`Missing value for --${key}`);
@@ -37,18 +54,21 @@ export function parseCliArgs(argv, valueFlags = new Set()) {
           flags[key] = true;
         }
       }
-    } else if (arg.startsWith('-') && arg.length === 2) {
+    } else if (arg.startsWith('-') && arg.length > 1) {
+      if (arg.length !== 2) {
+        throw new Error(`Unknown option: ${arg}`);
+      }
       const short = arg.slice(1);
-      if (short === 'h') flags.help = true;
-      else if (short === 'v') flags.version = true;
-      else if (short === 'f') {
+      if (short === 'h' && isAllowed('help')) flags.help = true;
+      else if (short === 'v' && isAllowed('version')) flags.version = true;
+      else if (short === 'f' && isAllowed('format')) {
         if (i + 1 >= argv.length) throw new Error('Missing value for -f');
         flags.format = argv[++i];
-      } else if (short === 'o') {
+      } else if (short === 'o' && isAllowed('output')) {
         if (i + 1 >= argv.length) throw new Error('Missing value for -o');
         flags.output = argv[++i];
       } else {
-        throw new Error(`Unknown short flag: ${arg}`);
+        throw new Error(`Unknown option: ${arg}`);
       }
     } else {
       positionals.push(arg);

@@ -26,6 +26,7 @@ import {
 
 const VALID_FORMATS = new Set(['text', 'json', 'sarif', 'markdown', 'md']);
 const VALUE_FLAGS = new Set(['format', 'opening', 'output']);
+const BOOLEAN_FLAGS = new Set(['fix-preview', 'no-promo', 'help', 'version']);
 
 function printHelp(version) {
   const text = `${TOOL_NAME} v${version}
@@ -60,7 +61,7 @@ function main(argv) {
   const version = getPackageVersion();
   let parsed;
   try {
-    parsed = parseCliArgs(argv, VALUE_FLAGS);
+    parsed = parseCliArgs(argv, VALUE_FLAGS, BOOLEAN_FLAGS);
   } catch (err) {
     process.stderr.write(`Error: ${err.message}\nRun "${TOOL_NAME} --help" for usage.\n`);
     return 2;

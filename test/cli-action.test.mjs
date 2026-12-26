@@ -7,6 +7,8 @@ import { execFileSync, spawnSync } from 'node:child_process';
 
 const ROOT = path.resolve(new URL('..', import.meta.url).pathname);
 const KOSIT_BIN = path.join(ROOT, 'bin/kosit-zugferd-lint.mjs');
+const CAMT_BIN = path.join(ROOT, 'bin/camt053-lint.mjs');
+const QBO_BIN = path.join(ROOT, 'bin/qbo-ofxlint.mjs');
 const ACTION_ENTRY = path.join(ROOT, 'src/kosit/action-entry.mjs');
 const FIXTURES = path.join(ROOT, 'test/fixtures');
 
@@ -179,5 +181,96 @@ describe('kosit-zugferd-lint CLI & GitHub Action E2E', () => {
     const camt = api.lintCamt053File(path.join(FIXTURES, 'valid-camt053-v08.xml'));
     assert.equal(camt.findings.length, 0);
     assert.ok(api.formatCamt053SummaryCsv([camt]).includes('DE89370400440532013000'));
+  });
+
+  it('12. kosit-zugferd-lint rejects unknown flags (--strict-germ, --badflag, --foo=bar, -z, -bad) and invalid --mode with exit 2', () => {
+    const sample = path.join(FIXTURES, 'valid-peppol-be-ubl.xml');
+    const badCases = [
+      ['--strict-germ', sample],
+      ['--badflag', sample],
+      ['--foo=bar', sample],
+      ['-z', sample],
+      ['-bad', sample],
+      ['--strict-german=false', sample],
+      ['--mode=unknown', sample],
+    ];
+    for (const args of badCases) {
+      const res = runCli(KOSIT_BIN, args);
+      assert.equal(res.status, 2, `Expected exit 2 for ${args.join(' ')}, got ${res.status} stdout=${res.stdout}`);
+      assert.ok(res.stderr.length > 0, `Expected stderr error for ${args.join(' ')}`);
+      const token = args[0].split('=')[0];
+      assert.ok(
+        res.stderr.includes(token) || res.stderr.includes('Invalid --mode'),
+        `Expected stderr to mention ${token}, got: ${res.stderr}`
+      );
+    }
+    // Verify typo'd flag never silently skips strict-german: real --strict-german fails on BE Peppol without DE contact
+    const strictRes = runCli(KOSIT_BIN, ['--strict-german', sample]);
+    assert.equal(strictRes.status, 1);
+    assert.ok(strictRes.stdout.includes('BR-DE-2'));
+  });
+
+  it('13. camt053-lint rejects unknown flags (--badflag, --foo=bar, --summary-csv=1, -x, -bad) with exit 2', () => {
+    const sample = path.join(FIXTURES, 'valid-camt053-v08.xml');
+    const badCases = [
+      ['--badflag', sample],
+      ['--foo=bar', sample],
+      ['--summary-csv=1', sample],
+      ['-x', sample],
+      ['-bad', sample],
+    ];
+    for (const args of badCases) {
+      const res = runCli(CAMT_BIN, args);
+      assert.equal(res.status, 2, `Expected exit 2 for ${args.join(' ')}, got ${res.status}`);
+      assert.ok(res.stderr.includes('--help'), `Expected --help hint in stderr, got: ${res.stderr}`);
+      assert.ok(res.stderr.includes(args[0].split('=')[0]), `Expected flag name in stderr: ${res.stderr}`);
+    }
+  });
+
+  it('14. qbo-ofxlint rejects unknown flags (--badflag, --foo=bar, --fix-preview=true, -x, -bad) with exit 2', () => {
+    const sample = path.join(FIXTURES, 'valid-chase.qbo');
+    const badCases = [
+      ['--badflag', sample],
+      ['--foo=bar', sample],
+      ['--fix-preview=true', sample],
+      ['-x', sample],
+      ['-bad', sample],
+    ];
+    for (const args of badCases) {
+      const res = runCli(QBO_BIN, args);
+      assert.equal(res.status, 2, `Expected exit 2 for ${args.join(' ')}, got ${res.status}`);
+      assert.ok(res.stderr.includes('--help'), `Expected --help hint in stderr, got: ${res.stderr}`);
+      assert.ok(res.stderr.includes(args[0].split('=')[0]), `Expected flag name in stderr: ${res.stderr}`);
+    }
+  });
+
+  it('15. all three CLIs continue to accept all valid option combinations cleanly', () => {
+    const r1 = runCli(KOSIT_BIN, [
+      '--mode=ubl',
+      '--strict-peppol',
+      '--fail-on-warning',
+      '--no-promo',
+      '-f', 'json',
+      path.join(FIXTURES, 'valid-peppol-be-ubl.xml'),
+    ]);
+    assert.equal(r1.status, 0, r1.stdout + r1.stderr);
+
+    const r2 = runCli(CAMT_BIN, [
+      '--summary-csv',
+      '--fail-on-warning',
+      '--no-promo',
+      path.join(FIXTURES, 'valid-camt053-v08.xml'),
+    ]);
+    assert.equal(r2.status, 0, r2.stdout + r2.stderr);
+    assert.ok(r2.stdout.includes('StatementId,IBAN'));
+
+    const r3 = runCli(QBO_BIN, [
+      '--fix-preview',
+      '--opening', '1000.00',
+      '--no-promo',
+      '--format=json',
+      path.join(FIXTURES, 'valid-chase.qbo'),
+    ]);
+    assert.equal(r3.status, 0, r3.stdout + r3.stderr);
   });
 });

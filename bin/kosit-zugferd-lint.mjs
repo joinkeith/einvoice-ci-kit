@@ -47,12 +47,22 @@ Examples:
 `;
 
 const VALUE_FLAGS = new Set(['format', 'output', 'mode', 'xml']);
+const BOOLEAN_FLAGS = new Set([
+  'strict-german',
+  'strict-peppol',
+  'skip-embedded-cii',
+  'fail-on-warning',
+  'no-promo',
+  'help',
+  'version',
+]);
 const VALID_FORMATS = new Set(['text', 'json', 'sarif', 'markdown']);
+const VALID_MODES = new Set(['auto', 'cii', 'ubl', 'datev', 'pdf']);
 
 export function main(argv = process.argv.slice(2)) {
   let parsed;
   try {
-    parsed = parseCliArgs(argv, VALUE_FLAGS);
+    parsed = parseCliArgs(argv, VALUE_FLAGS, BOOLEAN_FLAGS);
   } catch (err) {
     console.error(`Error: ${err.message}\nRun "kosit-zugferd-lint --help" for usage.`);
     return 2;
@@ -73,6 +83,12 @@ export function main(argv = process.argv.slice(2)) {
   const format = String(flags.format || 'text').toLowerCase();
   if (!VALID_FORMATS.has(format)) {
     console.error(`Error: Invalid --format "${format}". Expected one of: text, json, sarif, markdown.`);
+    return 2;
+  }
+
+  const mode = String(flags.mode || 'auto').toLowerCase();
+  if (!VALID_MODES.has(mode)) {
+    console.error(`Error: Invalid --mode "${flags.mode}". Expected one of: auto, cii, ubl, datev, pdf.`);
     return 2;
   }
 
@@ -97,7 +113,7 @@ export function main(argv = process.argv.slice(2)) {
   }
 
   const results = lintKositFiles(files, {
-    mode: flags.mode || 'auto',
+    mode,
     strictGerman: Boolean(flags['strict-german']),
     strictPeppol: Boolean(flags['strict-peppol']),
     externalXmlPath: flags.xml,
