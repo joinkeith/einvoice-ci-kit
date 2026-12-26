@@ -1,0 +1,5 @@
+JournalCode	JournalLib	EcritureNum	EcritureDate	CompteNum	CompteLib	CompAuxNum	CompAuxLib	PieceRef	PieceDate	EcritureLib	Debit	Credit	EcritureLet	DateLet	ValidDate	Montantdevise	Idevise
+VT	Ventes	1	20260115	471000	Compte d'attente			FA001	20260115	Encaissement non affecte	500,00	0,00			20260115		
+VT	Ventes	1	20260115	530000	Caisse			FA001	20260115	Sortie caisse sans solde	0,00	500,00			20260115		
+VT	Ventes	3	20260120	411000	Clients	C01	Client SA	FA003	20260120	Rupture sequence EcritureNum	1200,00	0,00			20260120		
+VT	Ventes	3	20260120	707000	Ventes marchandises			FA003	20260120	Vente	0,00	1200,00			20260120		

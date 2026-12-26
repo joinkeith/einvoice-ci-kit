@@ -16,7 +16,7 @@ inputs:
     required: false
     default: 'auto'
   format:
-    description: 'Stdout format: markdown | text | json | sarif.'
+    description: 'Stdout format: markdown | text | json | sarif | html.'
     required: false
     default: 'markdown'
   sarif-output:
@@ -25,6 +25,10 @@ inputs:
     default: 'einvoice-ci-kit.sarif'
   markdown-output:
     description: 'Optional file path to write Markdown report for PR comments.'
+    required: false
+    default: ''
+  html-output:
+    description: 'Optional file path to write a self-contained, printable dark-theme HTML audit report (ideal for GitHub Actions Artifacts).'
     required: false
     default: ''
   strict-german:
@@ -59,6 +63,8 @@ outputs:
     description: 'Total number of warning findings.'
   sarif-file:
     description: 'Path to the generated SARIF 2.1.0 report.'
+  html-file:
+    description: 'Path to the generated self-contained HTML audit report (when html-output is set).'
   markdown-summary:
     description: 'Generated Markdown report suitable for PR comments.'
 

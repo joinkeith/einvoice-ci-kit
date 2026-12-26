@@ -26,7 +26,7 @@ import {
   summarizeResults,
 } from '../src/camt/engine.mjs';
 
-const VALID_FORMATS = new Set(['text', 'json', 'sarif', 'markdown', 'md']);
+const VALID_FORMATS = new Set(['text', 'json', 'sarif', 'markdown', 'md', 'html']);
 const VALUE_FLAGS = new Set(['format', 'output']);
 const BOOLEAN_FLAGS = new Set(['summary-csv', 'fail-on-warning', 'no-promo', 'help', 'version']);
 
@@ -38,7 +38,7 @@ Usage:
   camt053-lint [options] <file-or-dir> [...]
 
 Options:
-  -f, --format <fmt>   Output format: text | json | sarif | markdown (default: text)
+  -f, --format <fmt>   Output format: text | json | sarif | markdown | html | html (default: text)
       --summary-csv    Output read-only RFC-4180 accounting CSV to stdout (or -o file)
   -o, --output <file>  Write output to a file instead of stdout
       --fail-on-warning Exit with code 1 if any warning findings are reported
@@ -104,7 +104,7 @@ export function main(argv = process.argv.slice(2)) {
 
   const format = typeof flags.format === 'string' ? flags.format.toLowerCase() : 'text';
   if (!VALID_FORMATS.has(format)) {
-    process.stderr.write(`Error: Invalid --format "${flags.format}". Expected text, json, sarif, or markdown.\n`);
+    process.stderr.write(`Error: Invalid --format "${flags.format}". Expected text, json, sarif, markdown, or html.\n`);
     return 2;
   }
 

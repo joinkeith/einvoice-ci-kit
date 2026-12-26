@@ -1,0 +1,3 @@
+form_type,tax_year,payer_tin,payer_name,recipient_tin,recipient_tin_type,recipient_name,recipient_state,recipient_zip,amount,federal_tax_withheld
+1099-NEC,2026,47-2938471,Acme Software LLC,234-56-7890,SSN,Jordan Taylor,CA,94107,3500.00,0.00
+1099-MISC,2026,47-2938471,Acme Software LLC,45-6789012,EIN,Northstar Studio Inc,NY,10001,4200.00,0.00

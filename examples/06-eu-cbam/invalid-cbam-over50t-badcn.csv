@@ -1,0 +1,5 @@
+cn_code,import_date,origin_country,net_mass_tonnes,emissions_basis,actual_see,verifier_accreditation,declarant_eori
+7208,2026-02-10,TR,10.0000,default,,,BAD-EORI
+72081000,2026-03-15,TR,32.0000,default,,,DE123456789012345
+72081000,2026-06-20,CN,28.5000,default,,,DE123456789012345
+27160000,2026-07-01,NO,1.0000,default,,,DE123456789012345

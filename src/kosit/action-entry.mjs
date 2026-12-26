@@ -19,6 +19,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { collectTargetFiles, getPackageVersion } from '../shared/cli-utils.mjs';
 import {
+  formatHtml,
   formatJson,
   formatMarkdown,
   formatSarif,
@@ -167,6 +168,7 @@ export function runAction() {
   const format = getInput('format', 'markdown').toLowerCase();
   const sarifOutput = getInput('sarif-output', 'einvoice-ci-kit.sarif');
   const markdownOutput = getInput('markdown-output', '');
+  const htmlOutput = getInput('html-output', '');
   const strictGerman = getInput('strict-german', 'false').toLowerCase() === 'true';
   const strictPeppol = getInput('strict-peppol', 'false').toLowerCase() === 'true';
   const failOnError = getInput('fail-on-error', 'true').toLowerCase() !== 'false';
@@ -213,6 +215,7 @@ export function runAction() {
   const summary = summarizeResults(results);
   const md = formatMarkdown(results, fmtOpts);
   const sarif = formatSarif(results, fmtOpts);
+  const html = htmlOutput || format === 'html' ? formatHtml(results, fmtOpts) : '';
 
   if (sarifOutput) {
     fs.mkdirSync(path.dirname(path.resolve(sarifOutput)), { recursive: true });
@@ -222,11 +225,17 @@ export function runAction() {
     fs.mkdirSync(path.dirname(path.resolve(markdownOutput)), { recursive: true });
     fs.writeFileSync(markdownOutput, md, 'utf8');
   }
+  if (htmlOutput) {
+    fs.mkdirSync(path.dirname(path.resolve(htmlOutput)), { recursive: true });
+    fs.writeFileSync(htmlOutput, html, 'utf8');
+  }
 
   if (format === 'json') {
     process.stdout.write(formatJson(results, fmtOpts));
   } else if (format === 'sarif') {
     process.stdout.write(sarif);
+  } else if (format === 'html') {
+    process.stdout.write(html);
   } else if (format === 'text') {
     process.stdout.write(formatText(results, fmtOpts));
   } else {
@@ -253,6 +262,7 @@ export function runAction() {
     appendOutput(process.env.GITHUB_OUTPUT, 'errors-count', String(summary.errors));
     appendOutput(process.env.GITHUB_OUTPUT, 'warnings-count', String(summary.warnings));
     appendOutput(process.env.GITHUB_OUTPUT, 'sarif-file', sarifOutput);
+    appendOutput(process.env.GITHUB_OUTPUT, 'html-file', htmlOutput);
     appendOutput(process.env.GITHUB_OUTPUT, 'markdown-summary', md);
   }
 

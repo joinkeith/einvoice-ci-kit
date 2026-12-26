@@ -14,6 +14,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseCliArgs, collectTargetFiles, getPackageVersion } from '../src/shared/cli-utils.mjs';
 import {
+  formatHtml,
   formatJson,
   formatMarkdown,
   formatSarif,
@@ -26,7 +27,7 @@ const TOOL_NAME = 'datev-lint';
 const DATEV_ALLOWED_EXTENSIONS = new Set(['.csv', '.extf', '.txt']);
 const VALUE_FLAGS = new Set(['format', 'output']);
 const BOOLEAN_FLAGS = new Set(['fail-on-warning', 'no-promo', 'help', 'version']);
-const VALID_FORMATS = new Set(['text', 'json', 'sarif', 'markdown', 'md']);
+const VALID_FORMATS = new Set(['text', 'json', 'sarif', 'markdown', 'md', 'html']);
 
 const HELP = `${TOOL_NAME} — Zero-dependency DATEV EXTF v700/v13 (Buchungsstapel) strict CI linter
 
@@ -34,7 +35,7 @@ Usage:
   datev-lint [options] <file-or-dir...>
 
 Options:
-  -f, --format <fmt>   Output format: text | json | sarif | markdown (default: text)
+  -f, --format <fmt>   Output format: text | json | sarif | markdown | html (default: text)
   -o, --output <file>  Write formatted report to a file instead of stdout
   --fail-on-warning    Exit with code 1 if warnings are reported
   --no-promo           Suppress non-intrusive resource links in summary output
@@ -74,7 +75,7 @@ export function main(argv = process.argv.slice(2)) {
 
   const format = String(flags.format || 'text').toLowerCase();
   if (!VALID_FORMATS.has(format)) {
-    process.stderr.write(`Error: Invalid --format "${flags.format}". Expected one of: text, json, sarif, markdown.\n`);
+    process.stderr.write(`Error: Invalid --format "${flags.format}". Expected one of: text, json, sarif, markdown, html.\n`);
     return 2;
   }
 
@@ -106,6 +107,7 @@ export function main(argv = process.argv.slice(2)) {
   if (format === 'json') out = formatJson(results, fmtOpts);
   else if (format === 'sarif') out = formatSarif(results, fmtOpts);
   else if (format === 'markdown' || format === 'md') out = formatMarkdown(results, fmtOpts);
+  else if (format === 'html') out = formatHtml(results, fmtOpts);
   else out = formatText(results, fmtOpts);
 
   if (flags.output) {

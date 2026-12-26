@@ -1,5 +1,5 @@
 /**
- * Public programmatic entry point for einvoice-ci-kit v1.3.0 (8-in-1 EU & US Compliance Suite).
+ * Public programmatic entry point for einvoice-ci-kit v1.4.0 (8-in-1 EU & US Compliance Suite).
  */
 
 export {
@@ -98,5 +98,6 @@ export {
   formatJson,
   formatSarif,
   formatMarkdown,
+  formatHtml,
   summarizeResults,
 } from './shared/formatters.mjs';

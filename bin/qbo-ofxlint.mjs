@@ -24,7 +24,7 @@ import {
   summarizeResults,
 } from '../src/qbo/engine.mjs';
 
-const VALID_FORMATS = new Set(['text', 'json', 'sarif', 'markdown', 'md']);
+const VALID_FORMATS = new Set(['text', 'json', 'sarif', 'markdown', 'md', 'html']);
 const VALUE_FLAGS = new Set(['format', 'opening', 'output']);
 const BOOLEAN_FLAGS = new Set(['fix-preview', 'no-promo', 'help', 'version']);
 
@@ -36,7 +36,7 @@ Usage:
   qbo-ofxlint [options] <file-or-dir> [...]
 
 Options:
-  -f, --format <fmt>      Output format: text | json | sarif | markdown (default: text)
+  -f, --format <fmt>      Output format: text | json | sarif | markdown | html | html (default: text)
       --fix-preview       Show read-only preview of up to first 15 fixable lines (never modifies files)
       --opening <amount>  Opening balance for exact BigInt Opening + Net = Closing check
   -o, --output <file>     Write formatted report to a file instead of stdout
@@ -81,7 +81,7 @@ function main(argv) {
 
   const format = typeof flags.format === 'string' ? flags.format.toLowerCase() : 'text';
   if (!VALID_FORMATS.has(format)) {
-    process.stderr.write(`Error: Invalid --format "${flags.format}". Expected text, json, sarif, or markdown.\n`);
+    process.stderr.write(`Error: Invalid --format "${flags.format}". Expected text, json, sarif, markdown, or html.\n`);
     return 2;
   }
 

@@ -25,7 +25,7 @@ import {
   summarizeResults,
 } from '../src/nacha/engine.mjs';
 
-const VALID_FORMATS = new Set(['text', 'json', 'sarif', 'markdown', 'md']);
+const VALID_FORMATS = new Set(['text', 'json', 'sarif', 'markdown', 'md', 'html']);
 const VALUE_FLAGS = new Set(['format', 'output']);
 const BOOLEAN_FLAGS = new Set(['fail-on-warning', 'no-promo', 'help', 'version']);
 
@@ -37,7 +37,7 @@ Usage:
   nacha-lint [options] <file-or-dir> [...]
 
 Options:
-  -f, --format <fmt>    Output format: text | json | sarif | markdown (default: text)
+  -f, --format <fmt>    Output format: text | json | sarif | markdown | html | html (default: text)
   -o, --output <file>   Write output to a file instead of stdout
       --fail-on-warning Exit with code 1 if any warning findings are reported
       --no-promo        Suppress footer resource tip
@@ -82,7 +82,7 @@ export function main(argv = process.argv.slice(2)) {
   const format = typeof flags.format === 'string' ? flags.format.toLowerCase() : 'text';
   if (!VALID_FORMATS.has(format)) {
     process.stderr.write(
-      `Error: Invalid --format "${flags.format}". Expected text, json, sarif, or markdown.\n`
+      `Error: Invalid --format "${flags.format}". Expected text, json, sarif, markdown, or html.\n`
     );
     return 2;
   }

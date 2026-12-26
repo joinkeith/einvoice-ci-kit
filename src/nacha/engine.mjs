@@ -9,6 +9,7 @@ import {
   formatJson,
   formatSarif,
   formatMarkdown,
+  formatHtml,
   summarizeResults,
 } from '../shared/formatters.mjs';
 import { getPackageVersion } from '../shared/cli-utils.mjs';
@@ -91,6 +92,8 @@ export function formatReport(results, options = {}) {
     case 'markdown':
     case 'md':
       return formatMarkdown(results, fmtOpts);
+    case 'html':
+      return formatHtml(results, fmtOpts);
     default:
       throw new Error(
         `Unsupported format "${options.format}". Expected one of: text, json, sarif, markdown.`

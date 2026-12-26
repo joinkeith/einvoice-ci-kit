@@ -10,6 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseCliArgs, collectTargetFiles, getPackageVersion } from '../src/shared/cli-utils.mjs';
 import {
+  formatHtml,
   formatJson,
   formatMarkdown,
   formatSarif,
@@ -24,7 +25,7 @@ Usage:
   kosit-zugferd-lint [options] <file-or-dir...>
 
 Options:
-  -f, --format <fmt>   Output format: text | json | sarif | markdown (default: text)
+  -f, --format <fmt>   Output format: text | json | sarif | markdown | html (default: text)
   -o, --output <file>  Write formatted report to a file instead of stdout
   --mode <mode>        Force detector: auto | cii | ubl | datev | pdf (default: auto)
   --strict-german      Enforce XRechnung BR-DE-* rules on generic ZUGFeRD/EN16931/UBL XML
@@ -57,7 +58,7 @@ const BOOLEAN_FLAGS = new Set([
   'help',
   'version',
 ]);
-const VALID_FORMATS = new Set(['text', 'json', 'sarif', 'markdown']);
+const VALID_FORMATS = new Set(['text', 'json', 'sarif', 'markdown', 'md', 'html']);
 const VALID_MODES = new Set(['auto', 'cii', 'ubl', 'datev', 'pdf']);
 
 export function main(argv = process.argv.slice(2)) {
@@ -83,7 +84,7 @@ export function main(argv = process.argv.slice(2)) {
 
   const format = String(flags.format || 'text').toLowerCase();
   if (!VALID_FORMATS.has(format)) {
-    console.error(`Error: Invalid --format "${format}". Expected one of: text, json, sarif, markdown.`);
+    console.error(`Error: Invalid --format "${format}". Expected one of: text, json, sarif, markdown, html.`);
     return 2;
   }
 
@@ -132,7 +133,8 @@ export function main(argv = process.argv.slice(2)) {
   let out;
   if (format === 'json') out = formatJson(results, fmtOpts);
   else if (format === 'sarif') out = formatSarif(results, fmtOpts);
-  else if (format === 'markdown') out = formatMarkdown(results, fmtOpts);
+  else if (format === 'markdown' || format === 'md') out = formatMarkdown(results, fmtOpts);
+  else if (format === 'html') out = formatHtml(results, fmtOpts);
   else out = formatText(results, fmtOpts);
 
   if (flags.output) {

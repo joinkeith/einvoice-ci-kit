@@ -1,0 +1,88 @@
+name: Reusable EU & US Compliance Gate (SARIF 2.1.0 + Printable HTML Audit Report)
+
+on:
+  workflow_call:
+    inputs:
+      paths:
+        description: 'Comma- or newline-separated compliance file/directory paths to scan'
+        required: true
+        type: string
+      mode:
+        description: 'Detector mode (auto | cii | ubl | datev | pdf | camt053 | fec | qrbill | cbam | nacha | iris | qbo)'
+        required: false
+        default: 'auto'
+        type: string
+      strict-german:
+        description: 'Enforce XRechnung BR-DE-* rules on generic EN 16931 XML'
+        required: false
+        default: false
+        type: boolean
+      strict-peppol:
+        description: 'Enforce Peppol BIS Billing 3.0 rules on generic UBL XML'
+        required: false
+        default: false
+        type: boolean
+      fail-on-error:
+        description: 'Fail the workflow if any compliance error is detected'
+        required: false
+        default: true
+        type: boolean
+      upload-sarif:
+        description: 'Upload SARIF 2.1.0 to GitHub Code Scanning'
+        required: false
+        default: true
+        type: boolean
+      artifact-name:
+        description: 'Artifact name for downloadable HTML Audit Report & SARIF bundle'
+        required: false
+        default: 'compliance-audit-report'
+        type: string
+  workflow_dispatch:
+    inputs:
+      paths:
+        description: 'Paths to scan (default: examples/)'
+        required: false
+        default: 'examples/'
+        type: string
+
+permissions:
+  contents: read
+  security-events: write
+  pull-requests: write
+
+jobs:
+  compliance-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run einvoice-ci-kit 8-in-1 Zero-Upload Compliance Gate
+        id: gate
+        uses: joinkeith/einvoice-ci-kit@v1
+        with:
+          paths: ${{ inputs.paths || 'examples/' }}
+          mode: ${{ inputs.mode || 'auto' }}
+          strict-german: ${{ inputs.strict-german && 'true' || 'false' }}
+          strict-peppol: ${{ inputs.strict-peppol && 'true' || 'false' }}
+          sarif-output: 'compliance-audit.sarif'
+          markdown-output: 'compliance-audit.md'
+          html-output: 'compliance-audit-report.html'
+          fail-on-error: ${{ inputs.fail-on-error == false && 'false' || 'true' }}
+
+      - name: Upload SARIF 2.1.0 to GitHub Code Scanning
+        if: always() && (inputs.upload-sarif != false)
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: ${{ steps.gate.outputs.sarif-file }}
+
+      - name: Upload Printable HTML Audit Report Artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.artifact-name || 'compliance-audit-report' }}
+          path: |
+            compliance-audit-report.html
+            compliance-audit.sarif
+            compliance-audit.md
+          retention-days: 30
