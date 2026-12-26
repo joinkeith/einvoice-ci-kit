@@ -50,10 +50,11 @@ See [`examples/README.md`](./examples/README.md) for the complete paired valid/i
 Every CLI supports `--format html`, generating a **single-file, zero-CDN, XSS-safe dark-theme audit report** with built-in `@media print` paper styling (switches cleanly to white paper on **Print / Save PDF**), KPI counters, rule breakdown chips, line-level diagnostics, and a direct link to the matching `*.joinkeith.com` zero-upload visual repair workbench (suppressible via `--no-promo`):
 
 ```bash
-npx --package einvoice-ci-kit einvoice-lint --format html -o einvoice-audit.html ./invoices/
-npx --package einvoice-ci-kit cbam-lint --format html -o cbam-audit.html ./cbam/imports-2026.csv
-npx --package einvoice-ci-kit nacha-lint --format html -o nacha-audit.html ./ach/payroll.ach
-npx --package einvoice-ci-kit iris-lint --format html -o iris-audit.html ./tax/1099-2026.csv ./tax/w2.efw2
+# Run directly from GitHub (zero global install; npm registry mirror coming soon)
+npx --package github:joinkeith/einvoice-ci-kit#v1.4.1 einvoice-lint --format html -o einvoice-audit.html ./invoices/
+npx --package github:joinkeith/einvoice-ci-kit#v1.4.1 cbam-lint --format html -o cbam-audit.html ./cbam/imports-2026.csv
+npx --package github:joinkeith/einvoice-ci-kit#v1.4.1 nacha-lint --format html -o nacha-audit.html ./ach/payroll.ach
+npx --package github:joinkeith/einvoice-ci-kit#v1.4.1 iris-lint --format html -o iris-audit.html ./tax/1099-2026.csv ./tax/w2.efw2
 ```
 
 ---
@@ -138,39 +139,41 @@ docker run --rm --network=none -v "$PWD:/workspace:ro" \
 
 ## Quick Start (CLI)
 
+Install directly from GitHub (`v1.4.1`, zero runtime dependencies; npm registry publish pending):
+
 ```bash
 # 1. German/EU E-Invoices (CII, UBL 2.1, Peppol, ZUGFeRD PDF) -> SARIF 2.1.0
-npx --package einvoice-ci-kit einvoice-lint --format sarif -o einvoice.sarif ./invoices/
+npx --package github:joinkeith/einvoice-ci-kit#v1.4.1 einvoice-lint --format sarif -o einvoice.sarif ./invoices/
 
 # 2. German DATEV EXTF v700/v13
-npx --package einvoice-ci-kit datev-lint --format sarif -o datev.sarif ./exports/datev/
+npx --package github:joinkeith/einvoice-ci-kit#v1.4.1 datev-lint --format sarif -o datev.sarif ./exports/datev/
 
 # 3. ISO 20022 camt.053 bank statements (or export read-only accounting CSV)
-npx --package einvoice-ci-kit camt053-lint --summary-csv statement-camt053.xml
+npx --package github:joinkeith/einvoice-ci-kit#v1.4.1 camt053-lint --summary-csv statement-camt053.xml
 
 # 4. French DGFiP 18-column FEC
-npx --package einvoice-ci-kit fec-lint --format sarif -o fec.sarif 123456789FEC20261231.txt
+npx --package github:joinkeith/einvoice-ci-kit#v1.4.1 fec-lint --format sarif -o fec.sarif 123456789FEC20261231.txt
 
 # 5. Swiss SIX SPS v2.4 QR-bill (Type K -> S cutover & Mod-10 QRR / RF SCOR)
-npx --package einvoice-ci-kit qrbill-lint --format sarif -o qrbill.sarif ./qrbills/
+npx --package github:joinkeith/einvoice-ci-kit#v1.4.1 qrbill-lint --format sarif -o qrbill.sarif ./qrbills/
 
 # 6. EU CBAM (EU) 2025/2083 import ledger (50t de minimis & default-value markups)
-npx --package einvoice-ci-kit cbam-lint --format sarif -o cbam.sarif ./cbam/imports-2026.csv
+npx --package github:joinkeith/einvoice-ci-kit#v1.4.1 cbam-lint --format sarif -o cbam.sarif ./cbam/imports-2026.csv
 
 # 7. US 94-char fixed-width NACHA ACH (ABA Mod-10, Entry Hash, Blocking Factor 10, 2026 rules)
-npx --package einvoice-ci-kit nacha-lint --format sarif -o nacha.sarif ./ach/payroll.ach
+npx --package github:joinkeith/einvoice-ci-kit#v1.4.1 nacha-lint --format sarif -o nacha.sarif ./ach/payroll.ach
 
 # 8. US IRS IRIS 1099-NEC/MISC/K CSV & SSA EFW2 512-char W-2 (TY2026 OBBBA)
-npx --package einvoice-ci-kit iris-lint --format sarif -o iris.sarif ./tax/1099-2026.csv ./tax/w2.efw2
+npx --package github:joinkeith/einvoice-ci-kit#v1.4.1 iris-lint --format sarif -o iris.sarif ./tax/1099-2026.csv ./tax/w2.efw2
 
 # 9. QuickBooks QBO/OFX & bank CSV (read-only 15-line fix preview)
-npx --package einvoice-ci-kit qbo-ofxlint --fix-preview statement.qbo
+npx --package github:joinkeith/einvoice-ci-kit#v1.4.1 qbo-ofxlint --fix-preview statement.qbo
 ```
 
 Or install as a devDependency:
 
 ```bash
-npm install --save-dev einvoice-ci-kit
+npm install --save-dev github:joinkeith/einvoice-ci-kit#v1.4.1
 ```
 
 ---
