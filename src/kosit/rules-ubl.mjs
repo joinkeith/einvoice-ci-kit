@@ -10,9 +10,11 @@
  * - EN 16931 BR-CO-10/13/14/15/16/25, BT-1..BT-151, EU VAT IDs (DE/BE/FR), ISO 13616 IBAN MOD-97
  */
 
-import { parseXml, child, children, path, textOf } from '../shared/xml-lite.mjs';
-import { parseDecimal, formatDecimal, absDiff, withinTolerance, CENT, ZERO } from '../shared/decimal.mjs';
-import { validateIban } from './rules-cii.mjs';
+import { parseXml, child, children, path, textOf, boundNamespace } from '../shared/xml-lite.mjs';
+import { parseDecimal, roundToCents, formatDecimal, absDiff, CENT, ZERO } from '../shared/decimal.mjs';
+import { validateIban, VALID_EAS_SCHEMES } from './rules-cii.mjs';
+
+export { VALID_EAS_SCHEMES };
 
 const UBL_INVOICE_NS = 'urn:oasis:names:specification:ubl:schema:xsd:Invoice-2';
 const UBL_CREDITNOTE_NS = 'urn:oasis:names:specification:ubl:schema:xsd:CreditNote-2';
@@ -25,22 +27,18 @@ const ALLOWED_EN16931_INVOICE_CODES = new Set([
   '870', '875', '876', '877', '751',
 ]);
 const ALLOWED_EN16931_CREDITNOTE_CODES = new Set(['81', '83', '381', '396', '532']);
-const SEPA_CREDIT_TRANSFER_CODES = new Set(['30', '58']);
+const CREDIT_TRANSFER_ACCOUNT_REQUIRED_CODES = new Set(['30', '31', '58']);
+const IBAN_REQUIRED_PAYMENT_CODES = new Set(['58', '59']);
+const DIRECT_DEBIT_MANDATE_CODES = new Set(['49', '59']);
 const ALLOWED_VAT_CATEGORIES = new Set(['S', 'Z', 'E', 'AE', 'K', 'G', 'O', 'L', 'M']);
 const ZERO_RATE_EXEMPT_CATEGORIES = new Set(['E', 'AE', 'K', 'G', 'O']);
 
-// Official CEF Electronic Address Scheme (EAS) code list used by Peppol BIS Billing 3.0 & XRechnung 3.0
-export const VALID_EAS_SCHEMES = new Set([
-  '0002', '0007', '0009', '0037', '0060', '0088', '0096', '0097', '0106', '0130',
-  '0135', '0142', '0151', '0183', '0184', '0188', '0190', '0191', '0192', '0193',
-  '0195', '0196', '0198', '0199', '0200', '0201', '0202', '0204', '0208', '0209',
-  '0210', '0211', '0212', '0213', '0215', '0216', '0218', '0221', '0230',
-  '9901', '9910', '9913', '9914', '9915', '9918', '9919', '9920', '9922', '9923',
-  '9924', '9925', '9926', '9927', '9928', '9929', '9930', '9931', '9932', '9933',
-  '9934', '9935', '9936', '9937', '9938', '9939', '9940', '9941', '9942', '9943',
-  '9944', '9945', '9946', '9947', '9948', '9949', '9950', '9951', '9952', '9953',
-  '9955', '9957', '9959', 'AN', 'AQ', 'AS', 'AU', 'EM',
-]);
+const PEPPOL_BIS3_CUST_RE =
+  /^urn:cen\.eu:en16931:2017#compliant#urn:fdc:peppol\.eu:2017:poacc:billing:3\.0(?:#(?:compliant|conformant)#[^\s#]+)*$/;
+const XRECHNUNG_CUST_RE =
+  /^urn:cen\.eu:en16931:2017#compliant#urn:(?:xeinkauf\.de|xoev-de):kosit:(?:standard:)?xrechnung_3\.0(?:\.\d+)?(?:#(?:compliant|conformant)#[^\s#]+)*$/;
+const EN16931_CUST_RE =
+  /^urn:cen\.eu:en16931:2017(?:#(?:compliant|conformant)#[^\s#]+)*$/;
 
 /**
  * Validate YYYY-MM-DD calendar date (UBL ISO-8601 date format).
@@ -57,33 +55,56 @@ export function isValidIsoDate(str) {
 }
 
 /**
- * Detect UBL profile from CustomizationID (BT-24) and ProfileID (BT-23).
+ * Detect UBL profile from CustomizationID (BT-24) and ProfileID (BT-23),
+ * keeping profile detection decoupled from CustomizationID validity checks.
  */
 function detectUblProfile(customizationId, profileId) {
-  const c = (customizationId || '').toLowerCase();
-  const p = (profileId || '').toLowerCase();
-  if (c.includes('xrechnung')) {
+  const c = (customizationId || '').trim();
+  const cLow = c.toLowerCase();
+  const pLow = (profileId || '').trim().toLowerCase();
+  const validXRechnungCust = XRECHNUNG_CUST_RE.test(c);
+  const validPeppolCust = PEPPOL_BIS3_CUST_RE.test(c);
+  const validEn16931Cust = EN16931_CUST_RE.test(c);
+  const profilePointsToPeppol = pLow.includes('peppol');
+
+  if (validXRechnungCust || cLow.includes('xrechnung')) {
     return {
       kind: 'xrechnung-ubl',
       isGermanStrict: true,
-      isPeppol: p.includes('peppol') || c.includes('peppol'),
+      isPeppol: profilePointsToPeppol || cLow.includes('peppol'),
+      validXRechnungCust,
+      validPeppolCust,
+      validEn16931Cust,
     };
   }
-  if (c.includes('peppol') || p.includes('peppol')) {
+  if (validPeppolCust || cLow.includes('peppol') || profilePointsToPeppol) {
     return {
       kind: 'peppol-bis-3',
       isGermanStrict: false,
       isPeppol: true,
+      validXRechnungCust,
+      validPeppolCust,
+      validEn16931Cust,
     };
   }
-  if (c.includes('en16931')) {
+  if (validEn16931Cust) {
     return {
       kind: 'en16931-ubl',
       isGermanStrict: false,
       isPeppol: false,
+      validXRechnungCust,
+      validPeppolCust,
+      validEn16931Cust,
     };
   }
-  return { kind: 'unknown', isGermanStrict: false, isPeppol: false };
+  return {
+    kind: 'unknown',
+    isGermanStrict: false,
+    isPeppol: false,
+    validXRechnungCust: false,
+    validPeppolCust: false,
+    validEn16931Cust: false,
+  };
 }
 
 /**
@@ -178,18 +199,16 @@ export function lintUblXml(xmlText, opts = {}) {
 
   const isCreditNote = root.name === 'CreditNote';
   const expectedNs = isCreditNote ? UBL_CREDITNOTE_NS : UBL_INVOICE_NS;
-  const nsValues = Object.entries(root.attrs || {})
-    .filter(([k]) => k === 'xmlns' || k.startsWith('xmlns:'))
-    .map(([, v]) => v);
-  if (nsValues.length > 0 && !nsValues.includes(expectedNs)) {
+  const rootNs = boundNamespace(root);
+  if (rootNs !== expectedNs) {
     add(
       'error',
       'UBL-NS-001',
       'Invalid OASIS UBL 2.1 root namespace',
-      `Root <${root.rawName}> must declare OASIS UBL 2.1 namespace "${expectedNs}".`,
+      `Root <${root.rawName}> must be bound to OASIS UBL 2.1 namespace "${expectedNs}" (found "${rootNs || '<unbound>'}").`,
       root.line,
       root.column,
-      `Add xmlns="${expectedNs}" to <${root.rawName}>.`
+      `Bind <${root.rawName}> to "${expectedNs}" via xmlns or its namespace prefix.`
     );
   }
 
@@ -204,6 +223,31 @@ export function lintUblXml(xmlText, opts = {}) {
   const enforceGerman = Boolean(opts.strictGerman || profile.isGermanStrict);
   const enforcePeppol = Boolean(opts.strictPeppol || profile.isPeppol);
 
+  // PEPPOL-EN16931-R008: Document MUST not contain empty leaf elements (no children, no text, no attributes)
+  if (enforcePeppol) {
+    const checkEmptyElements = (node) => {
+      if (!node) return;
+      if (
+        node !== root &&
+        node.children.length === 0 &&
+        node.text.trim() === '' &&
+        Object.keys(node.attrs || {}).length === 0
+      ) {
+        add(
+          'error',
+          'PEPPOL-EN16931-R008',
+          'Empty XML element not allowed in Peppol',
+          `Element <${node.rawName}> must not be empty (PEPPOL-EN16931-R008).`,
+          node.line,
+          node.column,
+          `Remove empty <${node.rawName}> or provide a non-empty value.`
+        );
+      }
+      for (const c of node.children) checkEmptyElements(c);
+    };
+    checkEmptyElements(root);
+  }
+
   if (!custId) {
     add(
       'error',
@@ -214,27 +258,64 @@ export function lintUblXml(xmlText, opts = {}) {
       1,
       'Set CustomizationID to XRechnung 3.0 URN or Peppol BIS Billing 3.0 URN.'
     );
-  } else if (profile.kind === 'unknown') {
-    add(
-      'warning',
-      enforcePeppol ? 'PEPPOL-EN16931-R004' : 'BR-DE-21',
-      'Unrecognized UBL CustomizationID URN',
-      `CustomizationID "${custId}" does not match standard XRechnung 3.0, Peppol BIS Billing 3.0, or EN 16931 URNs.`,
-      custNode.line,
-      custNode.column
-    );
+  } else {
+    const isPeppolStrictFailure = Boolean(opts.strictPeppol && !profile.validPeppolCust);
+    const isPeppolProfileBadCust =
+      enforcePeppol && !profile.validPeppolCust && !(profile.kind === 'xrechnung-ubl' && profile.validXRechnungCust);
+    if (isPeppolStrictFailure || isPeppolProfileBadCust) {
+      add(
+        'error',
+        'PEPPOL-EN16931-R004',
+        'Invalid Peppol BIS Billing 3.0 CustomizationID',
+        `CustomizationID "${custId}" does not match the mandatory Peppol BIS Billing 3.0 specification identifier (urn:cen.eu:en16931:2017#compliant#urn:fdc:peppol.eu:2017:poacc:billing:3.0).`,
+        custNode.line,
+        custNode.column,
+        'Set <cbc:CustomizationID> to urn:cen.eu:en16931:2017#compliant#urn:fdc:peppol.eu:2017:poacc:billing:3.0.'
+      );
+    } else if (enforceGerman && !profile.validXRechnungCust && !profile.validPeppolCust) {
+      add(
+        'error',
+        'BR-DE-21',
+        'Invalid XRechnung 3.0 CustomizationID URN',
+        `CustomizationID "${custId}" does not match a valid XRechnung 3.0 specification identifier.`,
+        custNode.line,
+        custNode.column,
+        'Set <cbc:CustomizationID> to urn:cen.eu:en16931:2017#compliant#urn:xeinkauf.de:kosit:xrechnung_3.0.'
+      );
+    } else if (!profile.validEn16931Cust) {
+      add(
+        'warning',
+        'BR-DE-21',
+        'Unrecognized UBL CustomizationID URN',
+        `CustomizationID "${custId}" does not match standard XRechnung 3.0, Peppol BIS Billing 3.0, or EN 16931 URNs.`,
+        custNode.line,
+        custNode.column
+      );
+    }
   }
 
-  if (enforcePeppol && !profId) {
-    add(
-      'error',
-      'PEPPOL-EN16931-R001',
-      'Missing Peppol ProfileID (BT-23)',
-      'Peppol BIS Billing 3.0 requires <cbc:ProfileID> (typically urn:fdc:peppol.eu:2017:poacc:billing:01:1.0).',
-      root.line,
-      1,
-      'Add <cbc:ProfileID>urn:fdc:peppol.eu:2017:poacc:billing:01:1.0</cbc:ProfileID>.'
-    );
+  if (!profId) {
+    if (enforcePeppol) {
+      add(
+        'error',
+        'PEPPOL-EN16931-R001',
+        'Missing Peppol ProfileID (BT-23)',
+        'Peppol BIS Billing 3.0 requires <cbc:ProfileID> (typically urn:fdc:peppol.eu:2017:poacc:billing:01:1.0).',
+        root.line,
+        1,
+        'Add <cbc:ProfileID>urn:fdc:peppol.eu:2017:poacc:billing:01:1.0</cbc:ProfileID>.'
+      );
+    } else if (enforceGerman) {
+      add(
+        'error',
+        'BT-23',
+        'Missing XRechnung ProfileID (BT-23)',
+        'XRechnung 3.0 requires <cbc:ProfileID> (BT-23, e.g., urn:fdc:peppol.eu:2017:poacc:billing:01:1.0).',
+        root.line,
+        1,
+        'Add <cbc:ProfileID>urn:fdc:peppol.eu:2017:poacc:billing:01:1.0</cbc:ProfileID>.'
+      );
+    }
   }
 
   // BT-1 ID
@@ -489,32 +570,44 @@ export function lintUblXml(xmlText, opts = {}) {
       }
       const ibanNode = path(pm, ['PayeeFinancialAccount', 'ID']);
       const ibanRaw = textOf(ibanNode);
-      if (SEPA_CREDIT_TRANSFER_CODES.has(pmCode)) {
-        if (!ibanRaw) {
-          add(
-            'error',
-            'BT-84',
-            'Missing Payee IBAN for Credit Transfer',
-            `PaymentMeansCode="${pmCode}" (SEPA/Credit Transfer) requires PayeeFinancialAccount/ID (BT-84) per BR-DE-23.`,
-            pm.line,
-            1
-          );
-        } else {
-          const check = validateIban(ibanRaw);
-          if (!check.valid) {
-            add('error', 'BT-84', 'Invalid Payee IBAN', `Payee IBAN "${ibanRaw}" failed validation: ${check.reason}.`, ibanNode.line, ibanNode.column);
-          }
-        }
-      } else if (ibanRaw && /^[A-Z]{2}\d{2}/.test(ibanRaw.replace(/\s+/g, '').toUpperCase())) {
+      const ibanNormalized = ibanRaw.replace(/\s+/g, '').toUpperCase();
+      const looksLikeIban = /^[A-Z]{2}\d{2}/.test(ibanNormalized);
+
+      if (CREDIT_TRANSFER_ACCOUNT_REQUIRED_CODES.has(pmCode) && !ibanRaw) {
+        add(
+          'error',
+          'BT-84',
+          'Missing Payee Account ID for Credit Transfer',
+          `PaymentMeansCode="${pmCode}" requires PayeeFinancialAccount/ID (BT-84) per BR-DE-23.`,
+          pm.line,
+          1
+        );
+      } else if (ibanRaw && (IBAN_REQUIRED_PAYMENT_CODES.has(pmCode) || looksLikeIban)) {
         const check = validateIban(ibanRaw);
         if (!check.valid) {
           add('error', 'BT-84', 'Invalid Payee IBAN', `Payee IBAN "${ibanRaw}" failed validation: ${check.reason}.`, ibanNode.line, ibanNode.column);
         }
       }
-      if (pmCode === '49') {
+
+      if (DIRECT_DEBIT_MANDATE_CODES.has(pmCode)) {
         const mandateId = textOf(path(pm, ['PaymentMandate', 'ID']));
         if (!mandateId) {
-          add('error', 'PEPPOL-EN16931-R061', 'Missing PaymentMandate/ID for Direct Debit (49)', 'Direct debit (PaymentMeansCode=49) requires PaymentMandate/ID.', pm.line, 1);
+          add(
+            'error',
+            'PEPPOL-EN16931-R061',
+            `Missing PaymentMandate/ID for Direct Debit (${pmCode})`,
+            `Direct debit (PaymentMeansCode=${pmCode}) requires PaymentMandate/ID.`,
+            pm.line,
+            1
+          );
+        }
+        const payerAcctNode = path(pm, ['PaymentMandate', 'PayerFinancialAccount', 'ID']);
+        const payerAcctRaw = textOf(payerAcctNode);
+        if (payerAcctRaw && (IBAN_REQUIRED_PAYMENT_CODES.has(pmCode) || /^[A-Z]{2}\d{2}/.test(payerAcctRaw.replace(/\s+/g, '').toUpperCase()))) {
+          const check = validateIban(payerAcctRaw);
+          if (!check.valid) {
+            add('error', 'BT-91', 'Invalid Debited Account IBAN', `Debited account IBAN "${payerAcctRaw}" failed validation: ${check.reason}.`, payerAcctNode.line, payerAcctNode.column);
+          }
         }
       }
     }
@@ -535,14 +628,26 @@ export function lintUblXml(xmlText, opts = {}) {
   const docAllowCharges = children(root, 'AllowanceCharge');
   let sumDocAllowances = ZERO;
   let sumDocCharges = ZERO;
+  let docAcValid = true;
   for (const ac of docAllowCharges) {
     const ind = textOf(child(ac, 'ChargeIndicator')).toLowerCase();
     const amtNode = child(ac, 'Amount');
     checkCurrencyAttr(amtNode, 'AllowanceCharge/Amount');
     const amt = parseDecimal(textOf(amtNode));
-    if (amt !== null) {
-      if (ind === 'true') sumDocCharges += amt;
-      else if (ind === 'false') sumDocAllowances += amt;
+    if (amt === null) {
+      add(
+        'error',
+        ind === 'true' ? 'BT-99' : 'BT-92',
+        'Missing or invalid document AllowanceCharge/Amount',
+        `Document AllowanceCharge/Amount is missing or non-numeric ("${textOf(amtNode)}").`,
+        amtNode?.line || ac.line,
+        amtNode?.column || 1
+      );
+      docAcValid = false;
+    } else if (ind === 'true') {
+      sumDocCharges += amt;
+    } else if (ind === 'false') {
+      sumDocAllowances += amt;
     }
   }
 
@@ -561,7 +666,40 @@ export function lintUblXml(xmlText, opts = {}) {
 
   for (let idx = 0; idx < lines.length; idx++) {
     const li = lines[idx];
-    const lineId = textOf(child(li, 'ID')) || `#${idx + 1}`;
+    const lineIdNode = child(li, 'ID');
+    const lineIdRaw = textOf(lineIdNode);
+    const lineId = lineIdRaw || `#${idx + 1}`;
+    if (!lineIdRaw) {
+      add(
+        'error',
+        'BR-21',
+        `Missing ${lineTag}/ID (BT-126)`,
+        `${lineTag} #${idx + 1}: mandatory line identifier <cbc:ID> (BT-126) is missing or empty.`,
+        lineIdNode?.line || li.line,
+        lineIdNode?.column || 1,
+        'Provide a non-empty <cbc:ID> for every line.'
+      );
+    }
+
+    // PEPPOL-EN16931-R101: Line-level DocumentReference must carry DocumentTypeCode='130'
+    if (enforcePeppol) {
+      for (const docRef of children(li, 'DocumentReference')) {
+        const dtcNode = child(docRef, 'DocumentTypeCode');
+        const dtcVal = textOf(dtcNode);
+        if (dtcVal !== '130') {
+          add(
+            'error',
+            'PEPPOL-EN16931-R101',
+            'Invalid or missing DocumentTypeCode on line DocumentReference',
+            `${lineTag} ${lineId}: line-level <cac:DocumentReference> must contain <cbc:DocumentTypeCode>130</cbc:DocumentTypeCode> (found "${dtcVal || '<missing>'}").`,
+            dtcNode?.line || docRef.line,
+            dtcNode?.column || 1,
+            'Set <cbc:DocumentTypeCode>130</cbc:DocumentTypeCode> on line-level DocumentReference.'
+          );
+        }
+      }
+    }
+
     const qtyNode = child(li, qtyTag);
     const qty = parseDecimal(textOf(qtyNode));
     if (qty === null) {
@@ -598,17 +736,65 @@ export function lintUblXml(xmlText, opts = {}) {
       add('error', 'BT-146', 'Negative Item Net Price', `${lineTag} ${lineId}: Price/PriceAmount (BT-146) must not be negative (${textOf(priceNode)}).`, priceNode.line, priceNode.column);
     }
 
-    // PEPPOL-EN16931-R120: simple line math check (when no line-level allowances/charges and baseQuantity=1)
+    // Line-level AllowanceCharge (BG-27 / BG-28) & Price/BaseQuantity (BT-149)
     const lineAllowCharges = children(li, 'AllowanceCharge');
-    const baseQty = parseDecimal(textOf(path(li, ['Price', 'BaseQuantity']))) ?? 10000n;
-    if (qty !== null && priceAmt !== null && extAmt !== null && lineAllowCharges.length === 0 && baseQty > ZERO) {
-      const expectedLine = (qty * priceAmt) / baseQty;
-      if (!withinTolerance(extAmt, expectedLine, CENT * 2n)) {
+    let sumLineAllowances = ZERO;
+    let sumLineCharges = ZERO;
+    let lineAcValid = true;
+    for (const lac of lineAllowCharges) {
+      const ind = textOf(child(lac, 'ChargeIndicator')).toLowerCase();
+      const lacAmtNode = child(lac, 'Amount');
+      checkCurrencyAttr(lacAmtNode, `${lineTag}[${lineId}]/AllowanceCharge/Amount`);
+      const lacAmt = parseDecimal(textOf(lacAmtNode));
+      if (lacAmt === null) {
         add(
-          'warning',
+          'error',
+          ind === 'true' ? 'BT-141' : 'BT-136',
+          'Missing or invalid line AllowanceCharge/Amount',
+          `${lineTag} ${lineId}: line AllowanceCharge/Amount is missing or non-numeric ("${textOf(lacAmtNode)}").`,
+          lacAmtNode?.line || lac.line,
+          lacAmtNode?.column || 1
+        );
+        lineAcValid = false;
+      } else if (ind === 'true') {
+        sumLineCharges += lacAmt;
+      } else if (ind === 'false') {
+        sumLineAllowances += lacAmt;
+      }
+    }
+
+    const baseQtyNode = path(li, ['Price', 'BaseQuantity']);
+    let baseQty = 10000n;
+    let baseQtyValid = true;
+    if (baseQtyNode) {
+      const parsedBaseQty = parseDecimal(textOf(baseQtyNode));
+      if (parsedBaseQty === null || parsedBaseQty <= ZERO) {
+        add(
+          'error',
+          'BT-149',
+          'Invalid Price/BaseQuantity',
+          `${lineTag} ${lineId}: Price/BaseQuantity must be a positive decimal (found "${textOf(baseQtyNode)}").`,
+          baseQtyNode.line,
+          baseQtyNode.column
+        );
+        baseQtyValid = false;
+      } else {
+        baseQty = parsedBaseQty;
+      }
+    }
+
+    // PEPPOL-EN16931-R120: LineExtensionAmount = round((Qty * Price / BaseQty) + LineCharges - LineAllowances, 2)
+    if (qty !== null && priceAmt !== null && extAmt !== null && lineAcValid && baseQtyValid) {
+      const totalNum = qty * priceAmt + (sumLineCharges - sumLineAllowances) * baseQty;
+      const denom = 100n * baseQty;
+      const absNum = totalNum < 0n ? -totalNum : totalNum;
+      const expectedLineCents = (totalNum < 0n ? -1n : 1n) * ((absNum + denom / 2n) / denom) * CENT;
+      if (roundToCents(extAmt) !== expectedLineCents) {
+        add(
+          enforcePeppol ? 'error' : 'warning',
           'PEPPOL-EN16931-R120',
-          'LineExtensionAmount deviates from Quantity * Price',
-          `${lineTag} ${lineId}: LineExtensionAmount (${formatDecimal(extAmt)}) != Quantity (${formatDecimal(qty)}) * Price (${formatDecimal(priceAmt)}) = ${formatDecimal(expectedLine)}.`,
+          'LineExtensionAmount does not match line calculation',
+          `${lineTag} ${lineId}: LineExtensionAmount (${formatDecimal(extAmt)}) != (Quantity ${formatDecimal(qty)} * Price ${formatDecimal(priceAmt)} / BaseQuantity ${formatDecimal(baseQty)}) + Charges (${formatDecimal(sumLineCharges)}) - Allowances (${formatDecimal(sumLineAllowances)}) = ${formatDecimal(expectedLineCents)}.`,
           extNode.line,
           extNode.column
         );
@@ -654,6 +840,7 @@ export function lintUblXml(xmlText, opts = {}) {
       let sumSubTax = ZERO;
       let sumSubBasis = ZERO;
       let subComplete = true;
+      let subTaxableComplete = true;
       for (const st of subtotals) {
         const taxableNode = child(st, 'TaxableAmount');
         const subTaxNode = child(st, 'TaxAmount');
@@ -661,9 +848,32 @@ export function lintUblXml(xmlText, opts = {}) {
         checkCurrencyAttr(subTaxNode, 'TaxSubtotal/TaxAmount');
         const taxable = parseDecimal(textOf(taxableNode));
         const subTax = parseDecimal(textOf(subTaxNode));
-        if (taxable !== null) sumSubBasis += taxable;
-        if (subTax !== null) sumSubTax += subTax;
-        else subComplete = false;
+        if (taxable === null) {
+          add(
+            'error',
+            'BR-45',
+            'Missing or invalid TaxSubtotal/TaxableAmount',
+            'Each VAT breakdown (TaxSubtotal) must specify a valid TaxableAmount (BT-116).',
+            taxableNode?.line || st.line,
+            taxableNode?.column || 1
+          );
+          subTaxableComplete = false;
+        } else {
+          sumSubBasis += taxable;
+        }
+        if (subTax === null) {
+          add(
+            'error',
+            'BR-46',
+            'Missing or invalid TaxSubtotal/TaxAmount',
+            'Each VAT breakdown (TaxSubtotal) must specify a valid TaxAmount (BT-117).',
+            subTaxNode?.line || st.line,
+            subTaxNode?.column || 1
+          );
+          subComplete = false;
+        } else {
+          sumSubTax += subTax;
+        }
 
         const cat = child(st, 'TaxCategory');
         const catIdNode = child(cat, 'ID');
@@ -675,8 +885,10 @@ export function lintUblXml(xmlText, opts = {}) {
         const pctNode = child(cat, 'Percent');
         const pct = parseDecimal(textOf(pctNode));
         if (taxable !== null && subTax !== null && pct !== null) {
-          const expectedSubTax = (taxable * pct) / 1000000n;
-          if (!withinTolerance(subTax, expectedSubTax, CENT * 2n)) {
+          const rawSubTaxProd = taxable * pct;
+          const absSubTaxProd = rawSubTaxProd < 0n ? -rawSubTaxProd : rawSubTaxProd;
+          const expectedSubTax = (rawSubTaxProd < 0n ? -1n : 1n) * ((absSubTaxProd + 50000000n) / 100000000n) * CENT;
+          if (roundToCents(subTax) !== expectedSubTax) {
             add(
               'error',
               'BR-S-09',
@@ -704,7 +916,7 @@ export function lintUblXml(xmlText, opts = {}) {
         }
       }
 
-      if (subComplete && hasPrimaryTax && !withinTolerance(primaryTaxAmt, sumSubTax, CENT)) {
+      if (subComplete && hasPrimaryTax && roundToCents(primaryTaxAmt) !== roundToCents(sumSubTax)) {
         add(
           'error',
           'BR-CO-14',
@@ -717,17 +929,37 @@ export function lintUblXml(xmlText, opts = {}) {
       }
 
       // Cross-check TaxSubtotal basis sum against TaxExclusiveAmount below
-      mainTax._sumSubBasis = sumSubBasis;
+      if (subTaxableComplete) {
+        mainTax._sumSubBasis = sumSubBasis;
+      }
     }
   }
 
-  // LegalMonetaryTotal (BG-22 / BR-CO-10, 13, 15, 16)
+  // LegalMonetaryTotal (BG-22 / BR-CO-10, 11, 12, 13, 15, 16)
   const monetary = child(root, 'LegalMonetaryTotal');
   let payableVal = null;
 
   if (!monetary) {
     add('error', 'BG-22', 'Missing LegalMonetaryTotal', 'Missing mandatory <cac:LegalMonetaryTotal> (BG-22).', root.line, 1);
   } else {
+    const parseOptionalAmount = (node, ruleId, fieldName) => {
+      if (!node) return { value: ZERO, valid: true };
+      const val = parseDecimal(textOf(node));
+      if (val === null) {
+        add(
+          'error',
+          ruleId,
+          `Invalid ${fieldName}`,
+          `${fieldName} (${ruleId}) is present but has an invalid decimal value "${textOf(node)}".`,
+          node.line,
+          node.column,
+          `Provide a valid decimal amount for ${fieldName} or omit the element if not applicable.`
+        );
+        return { value: ZERO, valid: false };
+      }
+      return { value: val, valid: true };
+    };
+
     const lineExtNode = child(monetary, 'LineExtensionAmount');
     const taxExclNode = child(monetary, 'TaxExclusiveAmount');
     const taxInclNode = child(monetary, 'TaxInclusiveAmount');
@@ -749,15 +981,20 @@ export function lintUblXml(xmlText, opts = {}) {
     const lineExt = parseDecimal(textOf(lineExtNode));
     const taxExcl = parseDecimal(textOf(taxExclNode));
     const taxIncl = parseDecimal(textOf(taxInclNode));
-    const allowTotal = parseDecimal(textOf(allowNode)) ?? ZERO;
-    const chargeTotal = parseDecimal(textOf(chargeNode)) ?? ZERO;
-    const prepaid = parseDecimal(textOf(prepaidNode)) ?? ZERO;
-    const rounding = parseDecimal(textOf(roundingNode)) ?? ZERO;
+    const allowParsed = parseOptionalAmount(allowNode, 'BT-107', 'LegalMonetaryTotal/AllowanceTotalAmount');
+    const chargeParsed = parseOptionalAmount(chargeNode, 'BT-108', 'LegalMonetaryTotal/ChargeTotalAmount');
+    const prepaidParsed = parseOptionalAmount(prepaidNode, 'BT-113', 'LegalMonetaryTotal/PrepaidAmount');
+    const roundingParsed = parseOptionalAmount(roundingNode, 'BT-114', 'LegalMonetaryTotal/PayableRoundingAmount');
     payableVal = parseDecimal(textOf(payableNode));
+
+    const allowTotal = allowParsed.value;
+    const chargeTotal = chargeParsed.value;
+    const prepaid = prepaidParsed.value;
+    const rounding = roundingParsed.value;
 
     if (lineExt === null) {
       add('error', 'BT-106', 'Missing LineExtensionAmount', 'Missing or invalid LegalMonetaryTotal/LineExtensionAmount (BT-106).', monetary.line, 1);
-    } else if (lineSumValid && lines.length > 0 && !withinTolerance(lineExt, computedLineSum, CENT)) {
+    } else if (lineSumValid && lines.length > 0 && roundToCents(lineExt) !== roundToCents(computedLineSum)) {
       add(
         'error',
         'BR-CO-10',
@@ -769,18 +1006,18 @@ export function lintUblXml(xmlText, opts = {}) {
       );
     }
 
-    if (allowNode && !withinTolerance(allowTotal, sumDocAllowances, CENT)) {
+    if (allowNode && allowParsed.valid && docAcValid && roundToCents(allowTotal) !== roundToCents(sumDocAllowances)) {
       add('error', 'BR-CO-11', 'AllowanceTotalAmount mismatch', `AllowanceTotalAmount (${formatDecimal(allowTotal)}) != sum of document allowances (${formatDecimal(sumDocAllowances)}).`, allowNode.line, allowNode.column);
     }
-    if (chargeNode && !withinTolerance(chargeTotal, sumDocCharges, CENT)) {
+    if (chargeNode && chargeParsed.valid && docAcValid && roundToCents(chargeTotal) !== roundToCents(sumDocCharges)) {
       add('error', 'BR-CO-12', 'ChargeTotalAmount mismatch', `ChargeTotalAmount (${formatDecimal(chargeTotal)}) != sum of document charges (${formatDecimal(sumDocCharges)}).`, chargeNode.line, chargeNode.column);
     }
 
     if (taxExcl === null) {
       add('error', 'BT-109', 'Missing TaxExclusiveAmount', 'Missing or invalid LegalMonetaryTotal/TaxExclusiveAmount (BT-109).', monetary.line, 1);
-    } else if (lineExt !== null) {
+    } else if (lineExt !== null && allowParsed.valid && chargeParsed.valid) {
       const expectedExcl = lineExt - allowTotal + chargeTotal;
-      if (!withinTolerance(taxExcl, expectedExcl, CENT)) {
+      if (roundToCents(taxExcl) !== roundToCents(expectedExcl)) {
         add(
           'error',
           'BR-CO-13',
@@ -791,7 +1028,7 @@ export function lintUblXml(xmlText, opts = {}) {
         );
       }
       const mainTax = taxTotals.find((t) => child(t, 'TaxAmount')?.attrs?.currencyID === currency) || taxTotals[0];
-      if (mainTax && mainTax._sumSubBasis !== undefined && !withinTolerance(taxExcl, mainTax._sumSubBasis, CENT)) {
+      if (mainTax && mainTax._sumSubBasis !== undefined && roundToCents(taxExcl) !== roundToCents(mainTax._sumSubBasis)) {
         add('error', 'BR-CO-13', 'TaxExclusiveAmount differs from TaxSubtotal TaxableAmount sum', `BT-109 TaxExclusiveAmount (${formatDecimal(taxExcl)}) != sum of TaxSubtotal/TaxableAmount (${formatDecimal(mainTax._sumSubBasis)}).`, taxExclNode.line, taxExclNode.column);
       }
     }
@@ -800,7 +1037,7 @@ export function lintUblXml(xmlText, opts = {}) {
       add('error', 'BT-112', 'Missing TaxInclusiveAmount', 'Missing or invalid LegalMonetaryTotal/TaxInclusiveAmount (BT-112).', monetary.line, 1);
     } else if (taxExcl !== null && hasPrimaryTax) {
       const expectedIncl = taxExcl + primaryTaxAmt;
-      if (!withinTolerance(taxIncl, expectedIncl, CENT)) {
+      if (roundToCents(taxIncl) !== roundToCents(expectedIncl)) {
         add(
           'error',
           'BR-CO-15',
@@ -815,9 +1052,9 @@ export function lintUblXml(xmlText, opts = {}) {
 
     if (payableVal === null) {
       add('error', 'BT-115', 'Missing PayableAmount', 'Missing or invalid LegalMonetaryTotal/PayableAmount (BT-115).', monetary.line, 1);
-    } else if (taxIncl !== null) {
+    } else if (taxIncl !== null && prepaidParsed.valid && roundingParsed.valid) {
       const expectedPayable = taxIncl - prepaid + rounding;
-      if (!withinTolerance(payableVal, expectedPayable, CENT)) {
+      if (roundToCents(payableVal) !== roundToCents(expectedPayable)) {
         add(
           'error',
           'BR-CO-16',

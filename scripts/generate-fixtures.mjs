@@ -21,6 +21,7 @@ fs.mkdirSync(FIX_DIR, { recursive: true });
 export function buildValidXRechnungXml(overrides = {}) {
   const {
     specId = 'urn:cen.eu:en16931:2017#compliant#urn:xeinkauf.de:kosit:xrechnung_3.0',
+    businessProcess = 'urn:fdc:peppol.eu:2017:poacc:billing:01:1.0',
     invoiceId = 'INV-2026-0042',
     typeCode = '380',
     issueDate = '20261215',
@@ -37,12 +38,18 @@ export function buildValidXRechnungXml(overrides = {}) {
     paymentTermDesc = '#SKONTO#TAGE=14#PROZENT=2.00#',
   } = overrides;
 
+  const bpXml = businessProcess
+    ? `    <ram:BusinessProcessSpecifiedDocumentContextParameter>
+      <ram:ID>${businessProcess}</ram:ID>
+    </ram:BusinessProcessSpecifiedDocumentContextParameter>\n`
+    : '';
+
   return `<?xml version="1.0" encoding="UTF-8"?>
 <rsm:CrossIndustryInvoice xmlns:rsm="urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100"
   xmlns:ram="urn:un:unece:uncefact:data:standard:ReusableAggregateBusinessInformationEntity:100"
   xmlns:udt="urn:un:unece:uncefact:data:standard:UnqualifiedDataType:100">
   <rsm:ExchangedDocumentContext>
-    <ram:GuidelineSpecifiedDocumentContextParameter>
+${bpXml}    <ram:GuidelineSpecifiedDocumentContextParameter>
       <ram:ID>${specId}</ram:ID>
     </ram:GuidelineSpecifiedDocumentContextParameter>
   </rsm:ExchangedDocumentContext>

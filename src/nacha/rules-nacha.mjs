@@ -30,7 +30,15 @@ export const DEBIT_TX_CODES = new Set([
 ]);
 
 const ENTRY_HASH_MOD = 10_000_000_000n;
+const NACHA_2026_DESC_EFFECTIVE_DATE = 20260320;
 const PAYROLL_HINT_RE = /SALAR|WAGE|COMP|PAY\s*RUN|PAYCH/i;
+const ECOMMERCE_PURCHASE_HINT_RE = /(?:ECOM|E-COM|WEB\s*PAY|WEBPAY|ONLINE|SHOP|STORE|RETAIL|ORDER|ORD\b|CART|CHECKOUT|MERCH|GOODS|BUY|SALE|POS|MARKET|PURCH)/i;
+const NON_ECOMMERCE_WEB_RE = /(?:RENT|LEASE|HOA|UTILIT|ELECTR|WATER|GAS|SEWER|TELECOM|PHONE|CABLE|LOAN|MORTGAG|INSUR|TAX|TUITION|DONAT|CHARIT|CREDIT\s*CRD|CC\s*PMT|BILL\s*PAY|TRANSFER|P2P|DEPOSIT|SAVING|INVEST)/i;
+
+function nachaDateToYyyymmdd(parsed) {
+  if (!parsed) return null;
+  return parsed.year * 10000 + parsed.month * 100 + parsed.day;
+}
 
 /**
  * Compute the 9th-digit ABA Routing Number Mod-10 check digit from an 8-digit prefix.
@@ -389,7 +397,8 @@ function validateBatchHeader(line, lineNo, findings) {
     );
   }
 
-  if (!parseNachaDate(effectiveDate)) {
+  const parsedEffectiveDate = parseNachaDate(effectiveDate);
+  if (!parsedEffectiveDate) {
     findings.push(
       makeFinding({
         ruleId: 'NACHA-CHAIN-002',
@@ -424,6 +433,7 @@ function validateBatchHeader(line, lineNo, findings) {
     serviceClassCode,
     secCode,
     entryDescription,
+    effectiveDateNum: nachaDateToYyyymmdd(parsedEffectiveDate),
     batchNumber,
     entryAddendaCount: 0,
     entryCount: 0,
@@ -436,13 +446,25 @@ function validateBatchHeader(line, lineNo, findings) {
   };
 }
 
-function finalizeBatch2026Checks(batch, findings) {
+function finalizeBatch2026Checks(batch, fileCreationDateNum, findings) {
   const desc = batch.entryDescription;
   if (desc.trim() === '') return;
 
+  // 2026 standardized description rules apply only on or after 2026-03-20
+  const is2026RuleActive =
+    (batch.effectiveDateNum !== null && batch.effectiveDateNum >= NACHA_2026_DESC_EFFECTIVE_DATE) ||
+    (fileCreationDateNum !== null && fileCreationDateNum >= NACHA_2026_DESC_EFFECTIVE_DATE);
+  if (!is2026RuleActive) return;
+
   const descTrimRight = desc.trimEnd();
 
-  if (batch.secCode === 'WEB' && batch.hasDebitTx && descTrimRight !== 'PURCHASE') {
+  if (
+    batch.secCode === 'WEB' &&
+    batch.hasDebitTx &&
+    descTrimRight !== 'PURCHASE' &&
+    ECOMMERCE_PURCHASE_HINT_RE.test(descTrimRight) &&
+    !NON_ECOMMERCE_WEB_RE.test(descTrimRight)
+  ) {
     findings.push(
       makeFinding({
         ruleId: 'NACHA-2026-001',
@@ -504,6 +526,34 @@ function validateEntryDetail(line, lineNo, batch, findings) {
         hint: 'Use a valid NACHA transaction code (e.g., 22/32 for credits, 27/37 for debits).',
       })
     );
+  } else if (batch) {
+    if (batch.serviceClassCode === '220' && isDebit) {
+      findings.push(
+        makeFinding({
+          ruleId: 'NACHA-CHAIN-003',
+          ruleName: 'Entry Detail Service Class Direction',
+          severity: 'error',
+          category: 'EntryDetail',
+          line: lineNo,
+          column: 2,
+          message: `Type 6 debit Transaction Code "${txCode}" is prohibited in a Service Class Code "220" (Credits Only) batch.`,
+          hint: 'Use a credit transaction code (e.g. 22/32) or change batch Service Class Code to 200 (Mixed) or 225 (Debits Only).',
+        })
+      );
+    } else if (batch.serviceClassCode === '225' && isCredit) {
+      findings.push(
+        makeFinding({
+          ruleId: 'NACHA-CHAIN-003',
+          ruleName: 'Entry Detail Service Class Direction',
+          severity: 'error',
+          category: 'EntryDetail',
+          line: lineNo,
+          column: 2,
+          message: `Type 6 credit Transaction Code "${txCode}" is prohibited in a Service Class Code "225" (Debits Only) batch.`,
+          hint: 'Use a debit transaction code (e.g. 27/37) or change batch Service Class Code to 200 (Mixed) or 220 (Credits Only).',
+        })
+      );
+    }
   }
 
   if (!validateAbaRouting(routing9)) {
@@ -918,6 +968,7 @@ export function lintNachaBuffer(input) {
   }
 
   let fileHeaderSeen = false;
+  let fileCreationDateNum = null;
   let fileControlLine = null;
   let fileControlRecord = null;
   let currentBatch = null;
@@ -1028,6 +1079,9 @@ export function lintNachaBuffer(input) {
       if (isExactLen) {
         validateFileHeader(line, lineNo, findings);
       }
+      if (fileCreationDateNum === null && line.length >= 29) {
+        fileCreationDateNum = nachaDateToYyyymmdd(parseNachaDate(line.slice(23, 29)));
+      }
       prevRecordType = '1';
       continue;
     }
@@ -1063,7 +1117,7 @@ export function lintNachaBuffer(input) {
             hint: 'Close each Type 5 batch with a matching Type 8 Batch Control record before starting a new batch.',
           })
         );
-        finalizeBatch2026Checks(currentBatch, findings);
+        finalizeBatch2026Checks(currentBatch, fileCreationDateNum, findings);
       }
 
       totals.batchCount++;
@@ -1074,6 +1128,7 @@ export function lintNachaBuffer(input) {
             serviceClassCode: line.slice(1, 4),
             secCode: line.slice(50, 53),
             entryDescription: line.slice(53, 63),
+            effectiveDateNum: nachaDateToYyyymmdd(parseNachaDate(line.slice(69, 75))),
             batchNumber: line.slice(87, 94),
             entryAddendaCount: 0,
             entryCount: 0,
@@ -1184,10 +1239,24 @@ export function lintNachaBuffer(input) {
           })
         );
       } else {
+        if (currentBatch.entryCount === 0) {
+          findings.push(
+            makeFinding({
+              ruleId: 'NACHA-CHAIN-005',
+              ruleName: 'Non-Empty Batch Requirement',
+              severity: 'error',
+              category: 'BatchControl',
+              line: lineNo,
+              column: 1,
+              message: `Batch "${currentBatch.batchNumber}" (opened on line ${currentBatch.headerLine}) closed by Type 8 with 0 Type 6 Entry Detail records.`,
+              hint: 'NACHA batches must contain at least one Type 6 Entry Detail record; remove empty batches.',
+            })
+          );
+        }
         if (isExactLen) {
           validateBatchControl(line, lineNo, currentBatch, findings);
         }
-        finalizeBatch2026Checks(currentBatch, findings);
+        finalizeBatch2026Checks(currentBatch, fileCreationDateNum, findings);
         currentBatch = null;
       }
       prevRecordType = '8';
@@ -1229,7 +1298,7 @@ export function lintNachaBuffer(input) {
             hint: 'Insert a Type 8 Batch Control record before Type 9 File Control.',
           })
         );
-        finalizeBatch2026Checks(currentBatch, findings);
+        finalizeBatch2026Checks(currentBatch, fileCreationDateNum, findings);
         currentBatch = null;
       }
 
@@ -1271,7 +1340,7 @@ export function lintNachaBuffer(input) {
         hint: 'Add a Type 8 Batch Control record to close the batch.',
       })
     );
-    finalizeBatch2026Checks(currentBatch, findings);
+    finalizeBatch2026Checks(currentBatch, fileCreationDateNum, findings);
   }
 
   if (totals.batchCount === 0) {

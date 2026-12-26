@@ -1,6 +1,6 @@
 {
   "name": "einvoice-ci-kit",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "Zero-dependency 8-in-1 EU & US financial compliance CI/CD suite & GitHub Action (SARIF 2.1.0): XRechnung/Peppol/ZUGFeRD, DATEV EXTF, ISO 20022 camt.053, French DGFiP FEC, Swiss SIX QR-bill, EU CBAM, US NACHA ACH, US IRS 1099/SSA EFW2, and QuickBooks QBO/OFX.",
   "type": "module",
   "license": "MIT",

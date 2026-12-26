@@ -32,9 +32,17 @@ export const MASS_SECTORS = new Set([
 
 export const NON_EXEMPT_SECTORS = new Set(['electricity', 'hydrogen']);
 
-// 50.0000 tonnes and 40.0000 tonnes (80% warning) at BigInt scale 10^4
+// 50.0000 tonnes and 40.0000 tonnes (80% warning) at BigInt scale 10^4 (exported API)
 export const DE_MINIMIS_THRESHOLD = 500000n;
 export const DE_MINIMIS_WARNING = 400000n;
+
+// High-precision internal mass unit: 10^-7 tonnes (= 10^-4 kg = 0.1 g)
+const MASS_SCALE_TONNES = 7;
+const MASS_SCALE_KG = 4;
+const MASS_TONNE_FACTOR = 10_000_000n;
+const DE_MINIMIS_THRESHOLD_SCALED7 = 500_000_000n; // 50,000.0000 kg (50.0000000 t)
+const DE_MINIMIS_WARNING_SCALED7 = 400_000_000n;   // 40,000.0000 kg (40.0000000 t)
+const ANONYMOUS_IMPORTER_KEY = '__anonymous__';
 
 const EXCLUDED_FERRO_ALLOY_PREFIXES = new Set([
   '72022', // Ferro-silicon
@@ -142,6 +150,10 @@ export function classifyCbamCn(cn8) {
 
   if (cn === '26011200') return 'iron_steel';
   if (heading >= 7201 && heading <= 7229) {
+    // Annex I excludes ferrous waste and scrap (CN heading 7204)
+    if (heading === 7204) {
+      return null;
+    }
     if (EXCLUDED_FERRO_ALLOY_PREFIXES.has(cn.slice(0, 5))) {
       return null;
     }
@@ -247,38 +259,77 @@ function parseImportYear(dateRaw, yearRaw) {
 }
 
 /**
- * Parse a strict decimal string (optional sign, digits, optional dot fraction).
- * Also converts kg to tonnes (scale = 10^4) using exact BigInt arithmetic.
+ * Parse a strict decimal string into exact BigInt at 10^scale without rounding loss.
+ */
+function parseExactScaled(raw, scale) {
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw !== 'string' && typeof raw !== 'number') return null;
+  if (typeof raw === 'number' && !Number.isFinite(raw)) return null;
+  const s = String(raw).trim();
+  if (!s) return null;
+  const m = /^([+-]?)(\d+)(?:\.(\d+))?$/.exec(s);
+  if (!m) return null;
+  const sign = m[1] === '-' ? -1n : 1n;
+  const intPart = BigInt(m[2]);
+  const fracRaw = m[3] ?? '';
+  if (fracRaw.length > scale && /[1-9]/.test(fracRaw.slice(scale))) {
+    return null;
+  }
+  const fracPart = BigInt(fracRaw.slice(0, scale).padEnd(scale, '0'));
+  const factor = 10n ** BigInt(scale);
+  return sign * (intPart * factor + fracPart);
+}
+
+/**
+ * Format high-precision 10^-7 tonnes BigInt as a decimal tonnes string.
+ * Preserves 4 decimal places when exact (e.g. "50.0000", "50.0001") and keeps
+ * up to 7 significant fractional digits when sub-0.1kg precision is present.
+ */
+function formatMassTonnes(scaled7) {
+  const neg = scaled7 < ZERO;
+  const abs = neg ? -scaled7 : scaled7;
+  const whole = abs / MASS_TONNE_FACTOR;
+  const frac7 = String(abs % MASS_TONNE_FACTOR).padStart(MASS_SCALE_TONNES, '0');
+  const frac = frac7.slice(4) === '000'
+    ? frac7.slice(0, 4)
+    : frac7.replace(/0+$/, '');
+  return `${neg ? '-' : ''}${whole}.${frac}`;
+}
+
+/**
+ * Parse a strict positive mass (net_mass_tonnes or net_mass_kg) into exact
+ * high-precision 10^-7 tonnes (= 10^-4 kg = 0.1g) BigInt without per-row rounding.
  */
 function parsePositiveMass(tonnesRaw, kgRaw) {
-  const tStr = tonnesRaw === null || tonnesRaw === undefined ? '' : String(tonnesRaw).trim();
-  const kStr = kgRaw === null || kgRaw === undefined ? '' : String(kgRaw).trim();
+  const hasTonnes = tonnesRaw !== null && tonnesRaw !== undefined &&
+    (typeof tonnesRaw !== 'string' || tonnesRaw.trim() !== '');
+  const hasKg = kgRaw !== null && kgRaw !== undefined &&
+    (typeof kgRaw !== 'string' || kgRaw.trim() !== '');
 
-  if (tStr !== '') {
-    const scaled = parseDecimal(tStr, { decimalSep: '.' });
+  if (hasTonnes) {
+    const scaled = parseExactScaled(tonnesRaw, MASS_SCALE_TONNES);
     if (scaled === null) {
-      return { valid: false, scaledTonnes: null, reason: `Invalid numeric net_mass_tonnes "${tStr}"` };
+      return { valid: false, scaledMass7: null, reason: `Invalid numeric net_mass_tonnes "${String(tonnesRaw).trim()}"` };
     }
     if (scaled <= ZERO) {
-      return { valid: false, scaledTonnes: null, reason: `net_mass_tonnes must be > 0 (got "${tStr}")` };
+      return { valid: false, scaledMass7: null, reason: `net_mass_tonnes must be > 0 (got "${String(tonnesRaw).trim()}")` };
     }
-    return { valid: true, scaledTonnes: scaled, reason: null };
+    return { valid: true, scaledMass7: scaled, reason: null };
   }
 
-  if (kStr !== '') {
-    const kgScaled = parseDecimal(kStr, { decimalSep: '.' });
-    if (kgScaled === null) {
-      return { valid: false, scaledTonnes: null, reason: `Invalid numeric net_mass_kg "${kStr}"` };
+  if (hasKg) {
+    const scaledKg4 = parseExactScaled(kgRaw, MASS_SCALE_KG);
+    if (scaledKg4 === null) {
+      return { valid: false, scaledMass7: null, reason: `Invalid numeric net_mass_kg "${String(kgRaw).trim()}"` };
     }
-    if (kgScaled <= ZERO) {
-      return { valid: false, scaledTonnes: null, reason: `net_mass_kg must be > 0 (got "${kStr}")` };
+    if (scaledKg4 <= ZERO) {
+      return { valid: false, scaledMass7: null, reason: `net_mass_kg must be > 0 (got "${String(kgRaw).trim()}")` };
     }
-    // kgScaled is kg * 10^4; tonnes * 10^4 = kgScaled / 1000 (half-away-from-zero)
-    const scaledTonnes = (kgScaled + 500n) / 1000n;
-    return { valid: true, scaledTonnes, reason: null };
+    // 10^-4 kg === 10^-7 tonnes exactly (no division, no truncation)
+    return { valid: true, scaledMass7: scaledKg4, reason: null };
   }
 
-  return { valid: false, scaledTonnes: null, reason: 'Missing required net_mass_tonnes or net_mass_kg' };
+  return { valid: false, scaledMass7: null, reason: 'Missing required net_mass_tonnes or net_mass_kg' };
 }
 
 function parsePositiveMwh(mwhRaw) {
@@ -418,8 +469,17 @@ function parseCsvRecords(text) {
   }
 
   const records = [];
+  const rowErrors = [];
+  const expectedCols = headerRow.fields.length;
   for (let r = 1; r < nonEmptyRows.length; r++) {
     const entry = nonEmptyRows[r];
+    if (entry.fields.length !== expectedCols) {
+      rowErrors.push({
+        line: entry.line,
+        message: `CSV row at line ${entry.line} has ${entry.fields.length} column(s), expected ${expectedCols} matching the header row.`,
+      });
+      continue;
+    }
     const obj = {};
     for (let c = 0; c < canonicalHeaders.length; c++) {
       const key = canonicalHeaders[c];
@@ -432,7 +492,7 @@ function parseCsvRecords(text) {
     records.push({ line: entry.line, data: obj });
   }
 
-  return { error: null, delimiter, headers: canonicalHeaders, records };
+  return { error: null, rowErrors, delimiter, headers: canonicalHeaders, records };
 }
 
 function normalizeJsonRecord(rawObj) {
@@ -444,6 +504,186 @@ function normalizeJsonRecord(rawObj) {
     }
   }
   return out;
+}
+
+/**
+ * Locate 1-based physical starting line numbers for each element of either
+ * a top-level JSON array or the top-level `"imports"` array in a JSON object.
+ * Returns null if physical positions cannot be reliably determined.
+ */
+function locateJsonImportLines(text, isArrayRoot) {
+  const len = text.length;
+  let i = 0;
+  let line = 1;
+
+  const advance = () => {
+    const ch = text[i++];
+    if (ch === '\r') {
+      if (text[i] === '\n') i++;
+      line++;
+    } else if (ch === '\n') {
+      line++;
+    }
+    return ch;
+  };
+
+  const skipWs = () => {
+    while (i < len) {
+      const ch = text[i];
+      if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') {
+        advance();
+      } else {
+        break;
+      }
+    }
+  };
+
+  const readString = () => {
+    const start = i;
+    advance(); // opening '"'
+    while (i < len) {
+      const ch = advance();
+      if (ch === '\\') {
+        if (i < len) advance();
+      } else if (ch === '"') {
+        try {
+          return JSON.parse(text.slice(start, i));
+        } catch {
+          return null;
+        }
+      }
+    }
+    return null;
+  };
+
+  const skipValue = () => {
+    skipWs();
+    if (i >= len) return;
+    const ch = text[i];
+    if (ch === '"') {
+      readString();
+      return;
+    }
+    if (ch === '{') {
+      advance();
+      skipWs();
+      if (text[i] === '}') {
+        advance();
+        return;
+      }
+      while (i < len) {
+        skipWs();
+        if (text[i] !== '"') return;
+        readString();
+        skipWs();
+        if (text[i] !== ':') return;
+        advance();
+        skipValue();
+        skipWs();
+        if (text[i] === ',') {
+          advance();
+          continue;
+        }
+        if (text[i] === '}') {
+          advance();
+          return;
+        }
+        return;
+      }
+      return;
+    }
+    if (ch === '[') {
+      advance();
+      skipWs();
+      if (text[i] === ']') {
+        advance();
+        return;
+      }
+      while (i < len) {
+        skipValue();
+        skipWs();
+        if (text[i] === ',') {
+          advance();
+          continue;
+        }
+        if (text[i] === ']') {
+          advance();
+          return;
+        }
+        return;
+      }
+      return;
+    }
+    while (i < len && !/[\s,\]\}]/.test(text[i])) {
+      advance();
+    }
+  };
+
+  const readArrayElementLines = () => {
+    skipWs();
+    if (text[i] !== '[') return null;
+    advance();
+    const lines = [];
+    skipWs();
+    if (text[i] === ']') {
+      advance();
+      return lines;
+    }
+    while (i < len) {
+      skipWs();
+      if (i >= len) return null;
+      lines.push(line);
+      skipValue();
+      skipWs();
+      if (text[i] === ',') {
+        advance();
+        continue;
+      }
+      if (text[i] === ']') {
+        advance();
+        return lines;
+      }
+      return null;
+    }
+    return null;
+  };
+
+  skipWs();
+  if (isArrayRoot) {
+    return readArrayElementLines();
+  }
+
+  if (text[i] !== '{') return null;
+  advance();
+  skipWs();
+  if (text[i] === '}') return null;
+
+  let matchedLines = null;
+  while (i < len) {
+    skipWs();
+    if (text[i] !== '"') return null;
+    const key = readString();
+    skipWs();
+    if (text[i] !== ':') return null;
+    advance();
+    skipWs();
+    if (key === 'imports' && text[i] === '[') {
+      matchedLines = readArrayElementLines();
+    } else {
+      skipValue();
+    }
+    skipWs();
+    if (text[i] === ',') {
+      advance();
+      continue;
+    }
+    if (text[i] === '}') {
+      advance();
+      return matchedLines;
+    }
+    return null;
+  }
+  return matchedLines;
 }
 
 function parseJsonLedger(text) {
@@ -462,8 +702,9 @@ function parseJsonLedger(text) {
   let rawImports;
   let topLevelEori = null;
   let topLevelAccount = null;
+  const isArrayRoot = Array.isArray(parsed);
 
-  if (Array.isArray(parsed)) {
+  if (isArrayRoot) {
     rawImports = parsed;
   } else if (parsed && typeof parsed === 'object') {
     const normRoot = normalizeJsonRecord(parsed);
@@ -497,6 +738,9 @@ function parseJsonLedger(text) {
     };
   }
 
+  const locatedLines = locateJsonImportLines(text, isArrayRoot);
+  const hasExactLines = Array.isArray(locatedLines) && locatedLines.length === rawImports.length;
+
   const records = [];
   for (let i = 0; i < rawImports.length; i++) {
     const item = rawImports[i];
@@ -509,7 +753,7 @@ function parseJsonLedger(text) {
       };
     }
     records.push({
-      line: i + 1,
+      line: hasExactLines ? locatedLines[i] : null,
       data: normalizeJsonRecord(item),
     });
   }
@@ -523,7 +767,7 @@ function pushFinding(findings, { ruleId, ruleName, severity, line, message, hint
     ruleName,
     category: 'EU-CBAM',
     severity,
-    line: line || 1,
+    line: line === undefined ? 1 : line,
     column: 1,
     message,
     hint,
@@ -605,13 +849,25 @@ export function lintCbamBuffer(input, options = {}) {
         meta: { format, delimiter, recordCount: 0, annualSummary: {} },
       };
     }
+    if (parsed.rowErrors && parsed.rowErrors.length > 0) {
+      for (const rowErr of parsed.rowErrors) {
+        pushFinding(findings, {
+          ruleId: 'CBAM-STRUCT-001',
+          ruleName: 'CBAM Ledger Structure',
+          severity: 'error',
+          line: rowErr.line,
+          message: rowErr.message,
+          hint: 'Quote fields containing delimiters (e.g. "1,000") and ensure every CSV row matches the header column count.',
+        });
+      }
+    }
     records = parsed.records;
   }
 
   let ledgerValidEori = null;
-  if (topLevelEori !== null && topLevelEori !== undefined && String(topLevelEori).trim() !== '') {
-    const cleanTopEori = String(topLevelEori).trim().toUpperCase();
-    if (isValidEuEori(cleanTopEori)) {
+  if (topLevelEori !== null && topLevelEori !== undefined && (typeof topLevelEori !== 'string' || topLevelEori.trim() !== '')) {
+    const cleanTopEori = typeof topLevelEori === 'string' ? topLevelEori.trim().toUpperCase() : '';
+    if (cleanTopEori && isValidEuEori(cleanTopEori)) {
       ledgerValidEori = cleanTopEori;
     } else {
       pushFinding(findings, {
@@ -626,17 +882,17 @@ export function lintCbamBuffer(input, options = {}) {
   }
 
   const parsedEntries = [];
-  const yearValidEori = new Map();
 
   for (const rec of records) {
     const { line, data } = rec;
 
-    // 1. EORI validation on row (if provided)
+    // 1. EORI validation on row (if provided) — never inherited across rows
     let rowValidEori = null;
     const rawEori = data.declarant_eori;
-    if (rawEori !== undefined && rawEori !== null && String(rawEori).trim() !== '') {
-      const cleanEori = String(rawEori).trim().toUpperCase();
-      if (isValidEuEori(cleanEori)) {
+    const hasRowEori = rawEori !== undefined && rawEori !== null && (typeof rawEori !== 'string' || rawEori.trim() !== '');
+    if (hasRowEori) {
+      const cleanEori = typeof rawEori === 'string' ? rawEori.trim().toUpperCase() : '';
+      if (cleanEori && isValidEuEori(cleanEori)) {
         rowValidEori = cleanEori;
       } else {
         pushFinding(findings, {
@@ -714,12 +970,8 @@ export function lintCbamBuffer(input, options = {}) {
       });
     }
 
-    if (dateCheck.valid && rowValidEori && !yearValidEori.has(dateCheck.year)) {
-      yearValidEori.set(dateCheck.year, rowValidEori);
-    }
-
-    // 5. Net mass (or MWh for electricity) exact BigInt validation
-    let scaledTonnes = null;
+    // 5. Net mass (or MWh for electricity) exact high-precision BigInt validation
+    let scaledMass7 = null;
     if (sector === 'electricity') {
       const hasMwh = data.quantity_mwh !== undefined && data.quantity_mwh !== null && String(data.quantity_mwh).trim() !== '';
       if (hasMwh) {
@@ -746,7 +998,7 @@ export function lintCbamBuffer(input, options = {}) {
             hint: 'Provide quantity_mwh > 0 for electricity imports.',
           });
         } else {
-          scaledTonnes = massCheck.scaledTonnes;
+          scaledMass7 = massCheck.scaledMass7;
         }
       }
     } else {
@@ -761,39 +1013,59 @@ export function lintCbamBuffer(input, options = {}) {
           hint: 'Provide net_mass_tonnes > 0 or net_mass_kg > 0 as a plain decimal number.',
         });
       } else {
-        scaledTonnes = massCheck.scaledTonnes;
+        scaledMass7 = massCheck.scaledMass7;
       }
     }
 
     // 6. Emissions basis & (EU) 2025/2621 default-value markup check (in-scope non-exempt only)
     if (sector !== null && !isExemptOrigin) {
-      const basisRaw = data.emissions_basis === undefined || data.emissions_basis === null
-        ? ''
-        : String(data.emissions_basis).trim().toLowerCase();
-      const seeRaw = data.actual_see === undefined || data.actual_see === null
-        ? ''
-        : String(data.actual_see).trim();
-      const verifierRaw = data.verifier_accreditation === undefined || data.verifier_accreditation === null
-        ? ''
-        : String(data.verifier_accreditation).trim();
+      const basisProvided = data.emissions_basis !== undefined && data.emissions_basis !== null &&
+        (typeof data.emissions_basis !== 'string' || data.emissions_basis.trim() !== '');
+      const basisIsString = typeof data.emissions_basis === 'string';
+      const basisRaw = basisProvided && basisIsString
+        ? data.emissions_basis.trim().toLowerCase()
+        : '';
 
-      if (basisRaw && basisRaw !== 'default' && basisRaw !== 'actual') {
+      const seeVal = data.actual_see;
+      const seeProvided = seeVal !== undefined && seeVal !== null &&
+        (typeof seeVal !== 'string' || seeVal.trim() !== '');
+
+      const verifierVal = data.verifier_accreditation;
+      const verifierValid = typeof verifierVal === 'string' && verifierVal.trim() !== '';
+
+      if (basisProvided && (!basisIsString || (basisRaw !== 'default' && basisRaw !== 'actual'))) {
         pushFinding(findings, {
           ruleId: 'CBAM-EMI-001',
           ruleName: 'Actual Emissions Verification Data',
           severity: 'error',
           line,
-          message: `Invalid emissions_basis "${data.emissions_basis}". Expected "default" or "actual".`,
+          message: `Invalid emissions_basis "${String(data.emissions_basis)}". Expected "default" or "actual".`,
           hint: 'Set emissions_basis to "actual" (with actual_see and verifier_accreditation) or "default".',
         });
-      } else if (basisRaw === 'actual' || (!basisRaw && seeRaw !== '')) {
-        const parsedSee = parseDecimal(seeRaw, { decimalSep: '.' });
+      } else if (basisRaw === 'actual' || (!basisProvided && seeProvided)) {
         const problems = [];
-        if (parsedSee === null || parsedSee < ZERO) {
-          problems.push(`missing or invalid actual_see "${seeRaw}" (must be numeric >= 0)`);
+        // Check actual_see sign/negativity BEFORE any decimal parsing or rounding
+        if (!seeProvided) {
+          problems.push('missing or invalid actual_see "" (must be numeric >= 0)');
+        } else if (typeof seeVal === 'number') {
+          if (!Number.isFinite(seeVal) || seeVal < 0) {
+            problems.push(`missing or invalid actual_see "${seeVal}" (must be numeric >= 0)`);
+          }
+        } else if (typeof seeVal === 'string') {
+          const seeTrim = seeVal.trim();
+          if (seeTrim.startsWith('-') || !/^\+?\d+(?:\.\d+)?$/.test(seeTrim)) {
+            problems.push(`missing or invalid actual_see "${seeTrim}" (must be numeric >= 0)`);
+          }
+        } else {
+          problems.push(`invalid actual_see type "${typeof seeVal}" (must be numeric >= 0)`);
         }
-        if (!verifierRaw) {
-          problems.push('missing verifier_accreditation');
+
+        if (!verifierValid) {
+          if (verifierVal === undefined || verifierVal === null || (typeof verifierVal === 'string' && verifierVal.trim() === '')) {
+            problems.push('missing verifier_accreditation');
+          } else {
+            problems.push(`invalid verifier_accreditation (must be a non-empty string, got ${Array.isArray(verifierVal) ? 'array' : typeof verifierVal})`);
+          }
         }
         if (problems.length > 0) {
           pushFinding(findings, {
@@ -821,6 +1093,10 @@ export function lintCbamBuffer(input, options = {}) {
       }
     }
 
+    // Effective EORI for this row: own valid EORI, or top-level JSON declarant_eori ONLY if row omitted EORI
+    const effectiveEori = hasRowEori ? rowValidEori : ledgerValidEori;
+    const importerKey = effectiveEori || ANONYMOUS_IMPORTER_KEY;
+
     parsedEntries.push({
       line,
       cn8,
@@ -828,123 +1104,177 @@ export function lintCbamBuffer(input, options = {}) {
       origin,
       isExemptOrigin,
       year: dateCheck.valid ? dateCheck.year : null,
-      scaledTonnes,
-      rowValidEori,
+      scaledMass7,
+      effectiveEori,
+      importerKey,
     });
   }
 
-  // 7. Annual aggregation for (EU) 2025/2083 50t de minimis & non-exempt electricity/hydrogen
-  const byYear = new Map();
-  const ensureYear = (year) => {
-    if (!byYear.has(year)) {
-      byYear.set(year, {
-        totalMassScaled: ZERO,
-        sectorsScaled: new Map(),
+  // 7. Per-(importerKey, year) aggregation for (EU) 2025/2083 50t de minimis & non-exempt electricity/hydrogen
+  const byImporterYear = new Map();
+  const ensureImporterYear = (year, importerKey, effectiveEori) => {
+    const compositeKey = `${year}::${importerKey}`;
+    if (!byImporterYear.has(compositeKey)) {
+      byImporterYear.set(compositeKey, {
+        year,
+        importerKey,
+        effectiveEori,
+        totalMassScaled7: ZERO,
+        sectorsScaled7: new Map(),
         hasNonExemptSector: false,
-        firstLine: null,
+        firstLine: undefined,
       });
     }
-    return byYear.get(year);
+    return byImporterYear.get(compositeKey);
   };
 
   for (const entry of parsedEntries) {
     if (entry.sector === null || entry.isExemptOrigin) continue;
 
-    const effectiveEori = entry.rowValidEori ||
-      (entry.year !== null ? yearValidEori.get(entry.year) : null) ||
-      ledgerValidEori;
-
     if (NON_EXEMPT_SECTORS.has(entry.sector)) {
-      const severity = effectiveEori ? 'warning' : 'error';
+      const severity = entry.effectiveEori ? 'warning' : 'error';
       pushFinding(findings, {
         ruleId: 'CBAM-THR-002',
         ruleName: 'Non-Exempt CBAM Sector (Electricity / Hydrogen)',
         severity,
         line: entry.line,
-        message: `${entry.sector} import (CN ${entry.cn8}) is NOT eligible for the (EU) 2025/2083 50-tonne de minimis exemption and requires Authorized CBAM Declarant reporting regardless of volume${effectiveEori ? ` (EORI ${effectiveEori} recorded)` : ' (missing valid declarant_eori)'}.`,
-        hint: effectiveEori
+        message: `${entry.sector} import (CN ${entry.cn8}) is NOT eligible for the (EU) 2025/2083 50-tonne de minimis exemption and requires Authorized CBAM Declarant reporting regardless of volume${entry.effectiveEori ? ` (EORI ${entry.effectiveEori} recorded)` : ' (missing valid declarant_eori)'}.`,
+        hint: entry.effectiveEori
           ? 'Include this import in the annual CBAM declaration and certificate surrender regardless of mass.'
           : 'Obtain and provide an Authorized CBAM Declarant EORI (declarant_eori) before importing electricity or hydrogen.',
       });
     }
 
     if (entry.year === null) continue;
-    const agg = ensureYear(entry.year);
-    if (agg.firstLine === null) agg.firstLine = entry.line;
+    const agg = ensureImporterYear(entry.year, entry.importerKey, entry.effectiveEori);
+    if (agg.firstLine === undefined) agg.firstLine = entry.line;
 
     if (NON_EXEMPT_SECTORS.has(entry.sector)) {
       agg.hasNonExemptSector = true;
-      if (!agg.sectorsScaled.has(entry.sector)) {
-        agg.sectorsScaled.set(entry.sector, ZERO);
+      if (!agg.sectorsScaled7.has(entry.sector)) {
+        agg.sectorsScaled7.set(entry.sector, ZERO);
       }
-      if (entry.scaledTonnes !== null) {
-        agg.sectorsScaled.set(
+      if (entry.scaledMass7 !== null) {
+        agg.sectorsScaled7.set(
           entry.sector,
-          agg.sectorsScaled.get(entry.sector) + entry.scaledTonnes
+          agg.sectorsScaled7.get(entry.sector) + entry.scaledMass7
         );
       }
-    } else if (MASS_SECTORS.has(entry.sector) && entry.scaledTonnes !== null) {
-      agg.totalMassScaled += entry.scaledTonnes;
-      agg.sectorsScaled.set(
+    } else if (MASS_SECTORS.has(entry.sector) && entry.scaledMass7 !== null) {
+      agg.totalMassScaled7 += entry.scaledMass7;
+      agg.sectorsScaled7.set(
         entry.sector,
-        (agg.sectorsScaled.get(entry.sector) || ZERO) + entry.scaledTonnes
+        (agg.sectorsScaled7.get(entry.sector) || ZERO) + entry.scaledMass7
       );
     }
   }
 
+  const STATUS_RANK = {
+    exempt: 0,
+    transitional: 0,
+    non_exempt_sector: 1,
+    approaching: 2,
+    exceeded: 3,
+  };
+
+  const groupsByYear = new Map();
+  for (const agg of byImporterYear.values()) {
+    if (!groupsByYear.has(agg.year)) {
+      groupsByYear.set(agg.year, []);
+    }
+    groupsByYear.get(agg.year).push(agg);
+  }
+
   const annualSummary = {};
-  const sortedYears = Array.from(byYear.keys()).sort((a, b) => a - b);
+  const sortedYears = Array.from(groupsByYear.keys()).sort((a, b) => a - b);
 
   for (const year of sortedYears) {
-    const agg = byYear.get(year);
-    const totalMassTonnes = formatDecimal(agg.totalMassScaled, 4);
-    const effectiveEori = yearValidEori.get(year) || ledgerValidEori;
-    const sectors = {};
-    for (const [sec, mass] of agg.sectorsScaled.entries()) {
-      sectors[sec] = formatDecimal(mass, 4);
-    }
+    const importerGroups = groupsByYear
+      .get(year)
+      .sort((a, b) => a.importerKey.localeCompare(b.importerKey));
 
-    let thresholdStatus;
-    if (agg.totalMassScaled >= DE_MINIMIS_THRESHOLD) {
-      thresholdStatus = 'exceeded';
-      if (!effectiveEori) {
+    let yearTotalMassScaled7 = ZERO;
+    const yearSectorsScaled7 = new Map();
+    let yearHasNonExemptSector = false;
+    let worstStatus = year < 2026 ? 'transitional' : 'exempt';
+    const importersSummary = {};
+
+    for (const agg of importerGroups) {
+      const totalMassTonnes = formatMassTonnes(agg.totalMassScaled7);
+      const effectiveEori = agg.effectiveEori;
+      const importerLabel = effectiveEori ? `importer ${effectiveEori} ` : '';
+      const findingLine = agg.firstLine === undefined ? null : agg.firstLine;
+      const sectors = {};
+      for (const [sec, mass] of agg.sectorsScaled7.entries()) {
+        sectors[sec] = formatMassTonnes(mass);
+        yearSectorsScaled7.set(sec, (yearSectorsScaled7.get(sec) || ZERO) + mass);
+      }
+
+      yearTotalMassScaled7 += agg.totalMassScaled7;
+      if (agg.hasNonExemptSector) yearHasNonExemptSector = true;
+
+      let thresholdStatus;
+      // (EU) 2025/2083 Art. 2a 50-tonne de minimis threshold applies strictly > 50t and only from 2026+
+      if (year < 2026) {
+        thresholdStatus = 'transitional';
+      } else if (agg.totalMassScaled7 > DE_MINIMIS_THRESHOLD_SCALED7) {
+        thresholdStatus = 'exceeded';
+        if (!effectiveEori) {
+          pushFinding(findings, {
+            ruleId: 'CBAM-THR-001',
+            ruleName: '(EU) 2025/2083 50-Tonne De Minimis Threshold',
+            severity: 'error',
+            line: findingLine,
+            message: `Year ${year} ${importerLabel}cumulative CBAM mass (${totalMassTonnes} t) exceeds the 50.0000 t (EU) 2025/2083 annual de minimis threshold without a valid Authorized CBAM Declarant EORI.`,
+            hint: 'Register as an Authorized CBAM Declarant, populate declarant_eori, and execute annual CBAM declaration and certificate surrender.',
+          });
+        } else {
+          pushFinding(findings, {
+            ruleId: 'CBAM-THR-001',
+            ruleName: '(EU) 2025/2083 50-Tonne De Minimis Threshold',
+            severity: 'note',
+            line: findingLine,
+            message: `Year ${year} ${importerLabel}cumulative CBAM mass (${totalMassTonnes} t) exceeds the 50.0000 t (EU) 2025/2083 threshold; Authorized CBAM Declarant EORI ${effectiveEori} is present.`,
+            hint: 'Proceed with annual CBAM declaration and certificate surrender for this reporting year.',
+          });
+        }
+      } else if (agg.totalMassScaled7 >= DE_MINIMIS_WARNING_SCALED7) {
+        thresholdStatus = 'approaching';
         pushFinding(findings, {
-          ruleId: 'CBAM-THR-001',
-          ruleName: '(EU) 2025/2083 50-Tonne De Minimis Threshold',
-          severity: 'error',
-          line: agg.firstLine || 1,
-          message: `Year ${year} cumulative CBAM mass (${totalMassTonnes} t) meets or exceeds the 50.0000 t (EU) 2025/2083 annual de minimis threshold without a valid Authorized CBAM Declarant EORI.`,
-          hint: 'Register as an Authorized CBAM Declarant, populate declarant_eori, and execute annual CBAM declaration and certificate surrender.',
+          ruleId: 'CBAM-THR-003',
+          ruleName: 'Approaching 50-Tonne De Minimis Threshold',
+          severity: 'warning',
+          line: findingLine,
+          message: `Year ${year} ${importerLabel}cumulative CBAM mass (${totalMassTonnes} t) has reached >=80% of the 50.0000 t (EU) 2025/2083 annual de minimis threshold (strictly >50.0000 t triggers authorization).`,
+          hint: 'Monitor remaining annual shipments and initiate Authorized CBAM Declarant EORI onboarding before exceeding 50.0000 t.',
         });
       } else {
-        pushFinding(findings, {
-          ruleId: 'CBAM-THR-001',
-          ruleName: '(EU) 2025/2083 50-Tonne De Minimis Threshold',
-          severity: 'note',
-          line: agg.firstLine || 1,
-          message: `Year ${year} cumulative CBAM mass (${totalMassTonnes} t) exceeds the 50.0000 t (EU) 2025/2083 threshold; Authorized CBAM Declarant EORI ${effectiveEori} is present.`,
-          hint: 'Proceed with annual CBAM declaration and certificate surrender for this reporting year.',
-        });
+        thresholdStatus = agg.hasNonExemptSector ? 'non_exempt_sector' : 'exempt';
       }
-    } else if (agg.totalMassScaled >= DE_MINIMIS_WARNING) {
-      thresholdStatus = 'approaching';
-      pushFinding(findings, {
-        ruleId: 'CBAM-THR-003',
-        ruleName: 'Approaching 50-Tonne De Minimis Threshold',
-        severity: 'warning',
-        line: agg.firstLine || 1,
-        message: `Year ${year} cumulative CBAM mass (${totalMassTonnes} t) has reached >=80% of the 50.0000 t (EU) 2025/2083 annual de minimis threshold.`,
-        hint: 'Monitor remaining annual shipments and initiate Authorized CBAM Declarant EORI onboarding before crossing 50.0000 t.',
-      });
-    } else {
-      thresholdStatus = agg.hasNonExemptSector ? 'non_exempt_sector' : 'exempt';
+
+      if (STATUS_RANK[thresholdStatus] > STATUS_RANK[worstStatus]) {
+        worstStatus = thresholdStatus;
+      }
+
+      importersSummary[agg.importerKey] = {
+        totalMassTonnes,
+        thresholdStatus,
+        hasNonExemptSector: agg.hasNonExemptSector,
+        sectors,
+      };
+    }
+
+    const yearSectors = {};
+    for (const [sec, mass] of yearSectorsScaled7.entries()) {
+      yearSectors[sec] = formatMassTonnes(mass);
     }
 
     annualSummary[String(year)] = {
-      totalMassTonnes,
-      thresholdStatus,
-      hasNonExemptSector: agg.hasNonExemptSector,
-      sectors,
+      totalMassTonnes: formatMassTonnes(yearTotalMassScaled7),
+      thresholdStatus: worstStatus,
+      hasNonExemptSector: yearHasNonExemptSector,
+      sectors: yearSectors,
+      importers: importersSummary,
     };
   }
 

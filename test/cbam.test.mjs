@@ -181,8 +181,8 @@ test('49.9999t cumulative mass stays below 50.0000t threshold without CBAM-THR-0
   assert.equal(res.findings.filter((f) => f.severity === 'error').length, 0);
 });
 
-// 8. 50.0000t exact triggers CBAM-THR-001 error when declarant_eori is missing
-test('50.0000t cumulative mass without declarant_eori triggers CBAM-THR-001 error', () => {
+// 8. >50.0000t (50.0001t) triggers CBAM-THR-001 error when declarant_eori is missing
+test('>50.0000t cumulative mass without declarant_eori triggers CBAM-THR-001 error', () => {
   const json = JSON.stringify([
     {
       cn_code: '72081000',
@@ -197,22 +197,22 @@ test('50.0000t cumulative mass without declarant_eori triggers CBAM-THR-001 erro
       cn_code: '25232900',
       import_date: '2026-02-20',
       origin_country: 'EG',
-      net_mass_tonnes: '0.0001',
+      net_mass_tonnes: '0.0002',
       emissions_basis: 'actual',
       actual_see: '0.72',
       verifier_accreditation: 'DAKKS-CBAM-001',
     },
   ]);
-  const res = lintBuffer(json, { filePath: 'exact-50t-no-eori.json' });
-  assert.equal(res.meta.annualSummary['2026'].totalMassTonnes, '50.0000');
+  const res = lintBuffer(json, { filePath: 'over-50t-no-eori.json' });
+  assert.equal(res.meta.annualSummary['2026'].totalMassTonnes, '50.0001');
   assert.equal(res.meta.annualSummary['2026'].thresholdStatus, 'exceeded');
   const thr = res.findings.filter((f) => f.ruleId === 'CBAM-THR-001');
   assert.equal(thr.length, 1);
   assert.equal(thr[0].severity, 'error');
 });
 
-// 9. 50.0000t exact with valid declarant_eori emits CBAM-THR-001 note (0 errors)
-test('50.0000t cumulative mass with valid declarant_eori emits CBAM-THR-001 note', () => {
+// 9. >50.0000t with valid declarant_eori emits CBAM-THR-001 note (0 errors)
+test('>50.0000t cumulative mass with valid declarant_eori emits CBAM-THR-001 note', () => {
   const json = JSON.stringify({
     declarant_eori: 'DE123456789012345',
     imports: [
@@ -220,14 +220,14 @@ test('50.0000t cumulative mass with valid declarant_eori emits CBAM-THR-001 note
         cn_code: '72081000',
         import_date: '2026-04-01',
         origin_country: 'IN',
-        net_mass_tonnes: '50.0000',
+        net_mass_tonnes: '50.0001',
         emissions_basis: 'actual',
         actual_see: '2.10',
         verifier_accreditation: 'COFRAC-V-99',
       },
     ],
   });
-  const res = lintBuffer(json, { filePath: 'exact-50t-with-eori.json' });
+  const res = lintBuffer(json, { filePath: 'over-50t-with-eori.json' });
   assert.equal(res.meta.annualSummary['2026'].thresholdStatus, 'exceeded');
   const thr = res.findings.filter((f) => f.ruleId === 'CBAM-THR-001');
   assert.equal(thr.length, 1);
@@ -322,15 +322,15 @@ test('Electricity and Hydrogen with valid declarant_eori emit CBAM-THR-002 warni
 });
 
 // 14. net_mass_kg exact BigInt conversion to tonnes without floating-point drift
-test('net_mass_kg converts cleanly to tonnes via BigInt (0.1t + 0.2t == 0.3t, 50000kg == 50.0000t)', () => {
+test('net_mass_kg converts cleanly to tonnes via BigInt (0.1t + 0.2t == 0.3t, 50001kg == 50.0010t)', () => {
   const csv = [
     'cn_code,import_date,origin_country,net_mass_kg,emissions_basis,actual_see,verifier_accreditation,declarant_eori',
     '72081000,2026-01-01,CN,100,actual,1.8,ACC-1,DE123456789',
     '72081000,2026-01-02,CN,200,actual,1.8,ACC-1,DE123456789',
-    '72081000,2026-01-03,CN,49700,actual,1.8,ACC-1,DE123456789',
+    '72081000,2026-01-03,CN,49701,actual,1.8,ACC-1,DE123456789',
   ].join('\n');
   const res = lintBuffer(csv, { filePath: 'kg-precision.csv' });
-  assert.equal(res.meta.annualSummary['2026'].totalMassTonnes, '50.0000');
+  assert.equal(res.meta.annualSummary['2026'].totalMassTonnes, '50.0010');
   assert.equal(res.meta.annualSummary['2026'].thresholdStatus, 'exceeded');
   assert.equal(res.findings.filter((f) => f.ruleId === 'CBAM-THR-001' && f.severity === 'note').length, 1);
   assert.equal(res.findings.filter((f) => f.severity === 'error').length, 0);

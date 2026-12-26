@@ -22,25 +22,92 @@ export const KOSIT_ALLOWED_EXTENSIONS = new Set(['.xml', '.csv', '.extf', '.pdf'
  * @returns {'ubl' | 'cii'}
  */
 export function detectXmlSyntax(xmlText) {
-  const head = xmlText.slice(0, 2048);
-  // Strip BOM, XML declaration, comments, and DOCTYPE to inspect opening root element
-  const stripped = head
-    .replace(/^\uFEFF/, '')
-    .replace(/<\?[\s\S]*?\?>/g, '')
-    .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/<!DOCTYPE[\s\S]*?>/gi, '')
-    .trimStart();
+  if (typeof xmlText !== 'string') return 'cii';
+  let i = xmlText.startsWith('\uFEFF') ? 1 : 0;
+  const len = xmlText.length;
 
-  const rootMatch = /^<([A-Za-z_][\w:.-]*)/.exec(stripped);
-  if (rootMatch) {
-    const raw = rootMatch[1];
-    const local = raw.includes(':') ? raw.slice(raw.indexOf(':') + 1) : raw;
-    if (local === 'Invoice' || local === 'CreditNote') return 'ubl';
-    if (local === 'CrossIndustryInvoice') return 'cii';
+  while (i < len) {
+    while (i < len && /\s/.test(xmlText[i])) i++;
+    if (i >= len) break;
+
+    if (xmlText[i] !== '<') {
+      const nextLt = xmlText.indexOf('<', i);
+      if (nextLt === -1) break;
+      i = nextLt;
+      continue;
+    }
+
+    // Processing instruction <? ... ?>
+    if (xmlText.startsWith('<?', i)) {
+      const end = xmlText.indexOf('?>', i + 2);
+      if (end === -1) break;
+      i = end + 2;
+      continue;
+    }
+
+    // Comment <!-- ... -->
+    if (xmlText.startsWith('<!--', i)) {
+      const end = xmlText.indexOf('-->', i + 4);
+      if (end === -1) break;
+      i = end + 3;
+      continue;
+    }
+
+    // DOCTYPE declaration (respecting optional internal subset [...])
+    if (xmlText.slice(i, i + 9).toUpperCase() === '<!DOCTYPE') {
+      let pos = i + 9;
+      let inBracket = false;
+      let inQuote = null;
+      while (pos < len) {
+        const ch = xmlText[pos];
+        if (inQuote) {
+          if (ch === inQuote) inQuote = null;
+        } else if (ch === '"' || ch === "'") {
+          inQuote = ch;
+        } else if (ch === '[') {
+          inBracket = true;
+        } else if (ch === ']') {
+          inBracket = false;
+        } else if (ch === '>' && !inBracket) {
+          pos++;
+          break;
+        }
+        pos++;
+      }
+      i = pos;
+      continue;
+    }
+
+    // Other declaration <! ... >
+    if (xmlText.startsWith('<!', i)) {
+      const end = xmlText.indexOf('>', i + 2);
+      if (end === -1) break;
+      i = end + 1;
+      continue;
+    }
+
+    const rootMatch = /^<([A-Za-z_][\w:.-]*)/.exec(xmlText.slice(i, i + 256));
+    if (rootMatch) {
+      const raw = rootMatch[1];
+      const local = raw.includes(':') ? raw.slice(raw.indexOf(':') + 1) : raw;
+      if (local === 'Invoice' || local === 'CreditNote') return 'ubl';
+      if (local === 'CrossIndustryInvoice') return 'cii';
+      const tagEnd = xmlText.indexOf('>', i);
+      const openTag = tagEnd !== -1 ? xmlText.slice(i, tagEnd + 1) : xmlText.slice(i, i + 1024);
+      if (
+        openTag.includes('urn:oasis:names:specification:ubl:schema:xsd:Invoice-2') ||
+        openTag.includes('urn:oasis:names:specification:ubl:schema:xsd:CreditNote-2')
+      ) {
+        return 'ubl';
+      }
+      return 'cii';
+    }
+    i++;
   }
+
   if (
-    head.includes('urn:oasis:names:specification:ubl:schema:xsd:Invoice-2') ||
-    head.includes('urn:oasis:names:specification:ubl:schema:xsd:CreditNote-2')
+    xmlText.includes('urn:oasis:names:specification:ubl:schema:xsd:Invoice-2') ||
+    xmlText.includes('urn:oasis:names:specification:ubl:schema:xsd:CreditNote-2')
   ) {
     return 'ubl';
   }
@@ -60,14 +127,15 @@ export function detectKositMode(filePath, buf, forcedMode = 'auto') {
     return 'pdf';
   }
   if (ext === '.xml') {
-    return detectXmlSyntax(buf.subarray(0, 4096).toString('utf8'));
+    return detectXmlSyntax(buf.toString('utf8'));
   }
   if (ext === '.extf' || ext === '.csv') return 'datev';
 
-  // Fallback content sniffing
-  const head = buf.subarray(0, 2048).toString('utf8').trimStart();
-  if (head.startsWith('<')) return detectXmlSyntax(head);
-  if (head.includes('"EXTF";') || head.includes('"DTVF";')) return 'datev';
+  // Fallback content sniffing without truncating long XML prologs/comments
+  const fullText = buf.toString('utf8');
+  const trimmed = fullText.replace(/^\uFEFF/, '').trimStart();
+  if (trimmed.startsWith('<')) return detectXmlSyntax(fullText);
+  if (trimmed.includes('"EXTF";') || trimmed.includes('"DTVF";')) return 'datev';
   return 'cii';
 }
 

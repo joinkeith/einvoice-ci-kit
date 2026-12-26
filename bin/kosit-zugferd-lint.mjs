@@ -99,9 +99,17 @@ export function main(argv = process.argv.slice(2)) {
     return 2;
   }
 
-  if (flags.xml && !fs.existsSync(flags.xml)) {
-    console.error(`Error: External XML file not found: ${flags.xml}`);
-    return 2;
+  if (flags.xml) {
+    try {
+      const stat = fs.statSync(flags.xml);
+      if (!stat.isFile()) {
+        console.error(`Error: External XML path must be a regular file: ${flags.xml}`);
+        return 2;
+      }
+    } catch {
+      console.error(`Error: External XML file not found: ${flags.xml}`);
+      return 2;
+    }
   }
 
   const { files, missing } = collectTargetFiles(positionals, KOSIT_ALLOWED_EXTENSIONS);
@@ -114,13 +122,19 @@ export function main(argv = process.argv.slice(2)) {
     return 2;
   }
 
-  const results = lintKositFiles(files, {
-    mode,
-    strictGerman: Boolean(flags['strict-german']),
-    strictPeppol: Boolean(flags['strict-peppol']),
-    externalXmlPath: flags.xml,
-    skipEmbeddedCii: Boolean(flags['skip-embedded-cii']),
-  });
+  let results;
+  try {
+    results = lintKositFiles(files, {
+      mode,
+      strictGerman: Boolean(flags['strict-german']),
+      strictPeppol: Boolean(flags['strict-peppol']),
+      externalXmlPath: flags.xml,
+      skipEmbeddedCii: Boolean(flags['skip-embedded-cii']),
+    });
+  } catch (err) {
+    console.error(`Error: Failed to read input file: ${err.message}`);
+    return 2;
+  }
 
   const fmtOpts = {
     toolName: 'kosit-zugferd-lint',
@@ -138,8 +152,13 @@ export function main(argv = process.argv.slice(2)) {
   else out = formatText(results, fmtOpts);
 
   if (flags.output) {
-    fs.mkdirSync(path.dirname(path.resolve(flags.output)), { recursive: true });
-    fs.writeFileSync(flags.output, out, 'utf8');
+    try {
+      fs.mkdirSync(path.dirname(path.resolve(flags.output)), { recursive: true });
+      fs.writeFileSync(flags.output, out, 'utf8');
+    } catch (err) {
+      console.error(`Error: Failed to write output file "${flags.output}": ${err.message}`);
+      return 2;
+    }
   } else {
     process.stdout.write(out);
   }

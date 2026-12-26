@@ -226,23 +226,22 @@ export function formatSarif(results, opts) {
           },
         });
       }
+      const physicalLocation = {
+        artifactLocation: { uri },
+      };
+      if (f.line !== null && f.line !== undefined) {
+        physicalLocation.region = {
+          startLine: Math.max(1, Number(f.line) || 1),
+          startColumn: Math.max(1, Number(f.column) || 1),
+        };
+      }
       const sarifEntry = {
         ruleId: f.ruleId,
         level: mapSarifLevel(f.severity),
         message: {
           text: f.hint ? `${f.message} Fix: ${f.hint}` : f.message,
         },
-        locations: [
-          {
-            physicalLocation: {
-              artifactLocation: { uri },
-              region: {
-                startLine: Math.max(1, Number(f.line) || 1),
-                startColumn: Math.max(1, Number(f.column) || 1),
-              },
-            },
-          },
-        ],
+        locations: [{ physicalLocation }],
       };
       sarifResults.push(sarifEntry);
     }
@@ -762,8 +761,16 @@ function mapSarifLevel(severity) {
 }
 
 function toRelativeUri(filePath) {
-  const rel = path.isAbsolute(filePath) ? path.relative(process.cwd(), filePath) : filePath;
-  return rel.replace(/\\/g, '/').replace(/^\.\//, '');
+  if (!filePath || /^<[^>]+>$/.test(String(filePath).trim())) {
+    return 'in-memory-input';
+  }
+  const rel = path.isAbsolute(filePath) ? path.relative(process.cwd(), filePath) : String(filePath);
+  const normalized = rel.replace(/\\/g, '/').replace(/^\.\//, '');
+  if (!normalized) return 'in-memory-input';
+  return normalized
+    .split('/')
+    .map((seg) => encodeURIComponent(seg))
+    .join('/');
 }
 
 function escapeMd(s) {

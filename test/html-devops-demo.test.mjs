@@ -282,8 +282,8 @@ describe('v1.4.0: Zero-Config DevOps Onboarding Artifacts', () => {
     assert.ok(wf.includes('compliance-audit-report.html'));
   });
 
-  it('21. package.json stays at 0 runtime/dev dependencies and version 1.4.0 with demo:all script', () => {
-    assert.equal(PKG.version, '1.4.0');
+  it('21. package.json stays at 0 runtime/dev dependencies and version 1.4.1 with demo:all script', () => {
+    assert.equal(PKG.version, '1.4.1');
     assert.equal(PKG.dependencies, undefined);
     assert.equal(PKG.devDependencies, undefined);
     assert.equal(PKG.scripts['demo:all'], 'node scripts/demo-all.mjs');

@@ -75,7 +75,7 @@ function makeValidEfw2Fixture({
       box1: 12000050n, // $120,000.50
       box2: 2200000n,
       box3: 12000050n,
-      box4: 744003n, // round(12000050 * 0.062) = 744003.1 -> 744003
+      box4: 759503n, // round((12000050 + 250000) * 0.062) = 759503.1 -> 759503
       box5: 12000050n,
       box6: 174001n,
       box7: 250000n, // $2,500.00 tips (TY2026 Box 7)
@@ -94,7 +94,7 @@ function makeValidEfw2Fixture({
   ]);
 
   const lines = [ra, re];
-  const totals = { box1: 0n, box2: 0n, box3: 0n, box4: 0n, box5: 0n, box6: 0n };
+  const totals = { box1: 0n, box2: 0n, box3: 0n, box4: 0n, box5: 0n, box6: 0n, box7: 0n };
 
   for (const e of emps) {
     const rwFields = [
@@ -120,6 +120,7 @@ function makeValidEfw2Fixture({
     totals.box4 += e.box4;
     totals.box5 += e.box5;
     totals.box6 += e.box6;
+    totals.box7 += e.box7 ?? 0n;
   }
 
   const rtCount = rtCountOverride ?? String(emps.length).padStart(7, '0');
@@ -131,6 +132,7 @@ function makeValidEfw2Fixture({
     [55, cents15(totals.box4)],
     [70, cents15(totals.box5)],
     [85, cents15(totals.box6)],
+    [100, cents15(totals.box7)],
   ]);
   lines.push(rt);
 

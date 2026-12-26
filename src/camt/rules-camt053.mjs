@@ -16,7 +16,7 @@
  *   CAMT-DATE-001 Calendar date / ISO-8601 datetime validity on CreDtTm, Bal/Dt, BookgDt, ValDt, FrToDt
  */
 
-import { parseXml, child, children, path, pathAll, textOf } from '../shared/xml-lite.mjs';
+import { parseXml, child, children, path, pathAll, textOf, boundNamespace } from '../shared/xml-lite.mjs';
 import { parseDecimal, ZERO } from '../shared/decimal.mjs';
 import { validateIban } from '../kosit/rules-cii.mjs';
 
@@ -105,33 +105,23 @@ function parseNonNegativeAmount(raw) {
 }
 
 /**
- * Detect camt.053 namespace version from root attributes.
+ * Detect camt.053 namespace version strictly from the root element's actually bound namespace
+ * (ignoring unused xmlns:* declarations).
  * @param {object} root
  * @returns {{ xmlns: string, camtVersion: string|null, revision: string|null }}
  */
 function detectCamtNamespace(root) {
-  const attrs = root?.attrs || {};
-  const candidates = [];
-  if (typeof attrs.xmlns === 'string') {
-    candidates.push(attrs.xmlns.trim());
-  }
-  for (const [k, v] of Object.entries(attrs)) {
-    if (k.startsWith('xmlns:') && k !== 'xmlns:xsi' && typeof v === 'string') {
-      candidates.push(v.trim());
-    }
-  }
-  for (const ns of candidates) {
-    const m = CAMT053_NS_RE.exec(ns);
-    if (m) {
-      return {
-        xmlns: ns,
-        camtVersion: m[1].toLowerCase(),
-        revision: m[2],
-      };
-    }
+  const ns = boundNamespace(root).trim();
+  const m = CAMT053_NS_RE.exec(ns);
+  if (m) {
+    return {
+      xmlns: ns,
+      camtVersion: m[1].toLowerCase(),
+      revision: m[2],
+    };
   }
   return {
-    xmlns: candidates[0] || '',
+    xmlns: ns,
     camtVersion: null,
     revision: null,
   };
@@ -552,6 +542,7 @@ export function lintCamt053Xml(xmlText) {
     let accountId = '';
     let acctCcy = '';
     let acctCcyValid = false;
+    let stmtHasCurrencyError = false;
 
     if (!acctNode) {
       add(
@@ -601,6 +592,7 @@ export function lintCamt053Xml(xmlText) {
       const ccyNode = child(acctNode, 'Ccy');
       acctCcy = textOf(ccyNode);
       if (!acctCcy || !ISO_CCY_RE.test(acctCcy)) {
+        stmtHasCurrencyError = true;
         add(
           'error',
           'CAMT-CCY-001',
@@ -617,9 +609,10 @@ export function lintCamt053Xml(xmlText) {
 
     // Helper to validate Amt Ccy attribute against statement account currency
     const checkAmtCurrency = (amtNode, contextLabel) => {
-      if (!amtNode) return '';
+      if (!amtNode) return { ccy: '', valid: false };
       const ccyAttr = typeof amtNode.attrs?.Ccy === 'string' ? amtNode.attrs.Ccy.trim() : '';
       if (!ccyAttr || !ISO_CCY_RE.test(ccyAttr)) {
+        stmtHasCurrencyError = true;
         add(
           'error',
           'CAMT-CCY-001',
@@ -629,9 +622,10 @@ export function lintCamt053Xml(xmlText) {
           amtNode.column,
           acctCcyValid ? `Set Ccy="${acctCcy}" on <Amt>.` : 'Set a valid 3-letter ISO-4217 Ccy attribute on <Amt>.'
         );
-        return ccyAttr;
+        return { ccy: ccyAttr, valid: false };
       }
       if (acctCcyValid && ccyAttr !== acctCcy) {
+        stmtHasCurrencyError = true;
         add(
           'error',
           'CAMT-CCY-001',
@@ -641,8 +635,9 @@ export function lintCamt053Xml(xmlText) {
           amtNode.column,
           `Ensure all amounts in statement "${stmtLabel}" use Ccy="${acctCcy}".`
         );
+        return { ccy: ccyAttr, valid: false };
       }
-      return ccyAttr;
+      return { ccy: ccyAttr, valid: true };
     };
 
     // CAMT-BAL-001: Balances (OPBD / PRCD fallback, CLBD)
@@ -742,7 +737,8 @@ export function lintCamt053Xml(xmlText) {
       const amtNode = child(ntry, 'Amt');
       const amtRaw = textOf(amtNode);
       const amtVal = parseNonNegativeAmount(amtRaw);
-      const amtCcy = checkAmtCurrency(amtNode, entryLabel);
+      const amtCcyCheck = checkAmtCurrency(amtNode, entryLabel);
+      const amtCcy = amtCcyCheck.ccy;
 
       if (amtVal === null) {
         add(
@@ -776,7 +772,7 @@ export function lintCamt053Xml(xmlText) {
 
       if (isBooked) {
         bookedCount++;
-        if (amtVal !== null && indValid) {
+        if (amtVal !== null && indValid && amtCcyCheck.valid) {
           if (indVal === 'CRDT') bookedCreditSum += amtVal;
           else bookedDebitSum += amtVal;
         } else {
@@ -855,7 +851,7 @@ export function lintCamt053Xml(xmlText) {
 
     // CAMT-BAL-002: Exact BigInt opening + booked net == closing
     let reconciled = null;
-    if (openingBal && clbdBal && allBookedEntriesMathValid) {
+    if (openingBal && clbdBal && allBookedEntriesMathValid && !stmtHasCurrencyError) {
       const netBooked = bookedCreditSum - bookedDebitSum;
       const expectedClosing = openingBal.signed + netBooked;
       if (expectedClosing !== clbdBal.signed) {

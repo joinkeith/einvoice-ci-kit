@@ -139,6 +139,16 @@ export function resolveActionEngine(filePath, forcedMode = 'auto') {
     if (/(?:^|[,\s"])(?:form_type|payer_tin|recipient_tin|nonemployee_compensation)(?:[,\s"]|$)/i.test(firstLine)) {
       return 'iris';
     }
+    const normCols = firstLine
+      .toLowerCase()
+      .split(/[,;\t]/)
+      .map((c) => c.replace(/^"+|"+$/g, '').trim());
+    const hasDate = normCols.some((c) => c === 'date' || c === 'posting date' || c === 'transaction date' || c === 'trans date');
+    const hasAmt = normCols.some((c) => c === 'amount' || c === 'debit' || c === 'credit' || c === 'withdrawal' || c === 'deposit');
+    const hasDescOrBal = normCols.some((c) => c === 'description' || c === 'memo' || c === 'payee' || c === 'balance' || c === 'running balance');
+    if (hasDate && hasAmt && hasDescOrBal) {
+      return 'qbo';
+    }
     return 'datev';
   }
 
@@ -190,8 +200,13 @@ export function runAction() {
     console.error(`::error::Target path(s) not found: ${missing.join(', ')}`);
     return 2;
   }
+  const isMachineStdout = format === 'json' || format === 'sarif';
   if (files.length === 0) {
-    console.log('::warning::No supported compliance files matched the specified paths.');
+    if (isMachineStdout) {
+      process.stderr.write('::warning::No supported compliance files matched the specified paths.\n');
+    } else {
+      console.log('::warning::No supported compliance files matched the specified paths.');
+    }
   }
 
   const results = files.map((f) =>
@@ -242,14 +257,16 @@ export function runAction() {
     process.stdout.write(md);
   }
 
-  let emitted = 0;
-  for (const r of results) {
-    for (const f of r.findings) {
-      if (emitted >= 50) break;
-      const level = f.severity === 'error' ? 'error' : f.severity === 'warning' ? 'warning' : 'notice';
-      const escapedMsg = `[${f.ruleId}] ${f.message}`.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
-      console.log(`::${level} file=${r.file},line=${f.line || 1},col=${f.column || 1}::${escapedMsg}`);
-      emitted++;
+  if (!isMachineStdout) {
+    let emitted = 0;
+    for (const r of results) {
+      for (const f of r.findings) {
+        if (emitted >= 50) break;
+        const level = f.severity === 'error' ? 'error' : f.severity === 'warning' ? 'warning' : 'notice';
+        const escapedMsg = `[${f.ruleId}] ${f.message}`.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
+        console.log(`::${level} file=${r.file},line=${f.line || 1},col=${f.column || 1}::${escapedMsg}`);
+        emitted++;
+      }
     }
   }
 

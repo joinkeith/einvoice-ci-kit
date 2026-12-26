@@ -30,12 +30,28 @@ export function parseDecimal(raw, opts = {}) {
   if (fracRaw.length <= SCALE) {
     fracPart = BigInt(fracRaw.padEnd(SCALE, '0'));
   } else {
-    // Round half away from zero beyond 4 decimal places
+    const excess = fracRaw.slice(SCALE);
+    if (!opts.allowRounding && /[1-9]/.test(excess)) {
+      return null;
+    }
+    // Round half away from zero beyond 4 decimal places when allowRounding is explicitly enabled
     const kept = BigInt(fracRaw.slice(0, SCALE));
     const nextDigit = Number(fracRaw[SCALE]);
     fracPart = nextDigit >= 5 ? kept + 1n : kept;
   }
   return sign * (intPart * FACTOR + fracPart);
+}
+
+/**
+ * Round a scale-10^4 BigInt half-away-from-zero to exact cents (multiple of 100n).
+ * @param {bigint} value
+ * @returns {bigint}
+ */
+export function roundToCents(value) {
+  const neg = value < 0n;
+  const abs = neg ? -value : value;
+  const cents = (abs + 50n) / 100n;
+  return (neg ? -cents : cents) * 100n;
 }
 
 /**

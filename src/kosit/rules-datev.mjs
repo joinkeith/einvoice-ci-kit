@@ -6,6 +6,7 @@
  */
 
 import { isValidYyyyMmDd } from './rules-cii.mjs';
+import { parseDecimal } from '../shared/decimal.mjs';
 
 const DATEV_HEADER_COLS = 31;
 const ALLOWED_RECHNUNGSLEGUNG = new Set(['0', '30', '40', '50', '64']);
@@ -40,7 +41,27 @@ export function inspectDatevEncoding(buf) {
   if (hasUtf8Bom) {
     encoding = 'utf-8-bom';
     startOffset = 3;
-  } else {
+  }
+
+  // Unified NUL (0x00) byte check across all encoding branches (including UTF-8 BOM)
+  let nulLine = 1;
+  for (let i = startOffset; i < buf.length; i++) {
+    if (buf[i] === 0x0a) nulLine++;
+    if (buf[i] === 0x00) {
+      issues.push({
+        severity: 'error',
+        ruleId: 'DATEV-ENC-002',
+        ruleName: 'NUL byte in EXTF stream',
+        line: nulLine,
+        column: 1,
+        message: 'Unexpected NUL (0x00) byte found in EXTF file.',
+        hint: 'Ensure clean single-byte CP1252 or UTF-8+BOM text export.',
+      });
+      break;
+    }
+  }
+
+  if (!hasUtf8Bom) {
     // Detect UTF-8 multi-byte sequences (e.g. German umlauts 0xC3 0xA4/0xB6/0xBC/0x9F or € 0xE2 0x82 0xAC) WITHOUT BOM
     let utf8MultiByteCount = 0;
     let firstUtf8Line = 1;
@@ -48,18 +69,6 @@ export function inspectDatevEncoding(buf) {
     for (let i = 0; i < buf.length; i++) {
       const b = buf[i];
       if (b === 0x0a) currentLine++;
-      if (b === 0x00) {
-        issues.push({
-          severity: 'error',
-          ruleId: 'DATEV-ENC-002',
-          ruleName: 'NUL byte in EXTF stream',
-          line: currentLine,
-          column: 1,
-          message: 'Unexpected NUL (0x00) byte found in EXTF file.',
-          hint: 'Ensure clean single-byte CP1252 or UTF-8+BOM text export.',
-        });
-        break;
-      }
       if ((b === 0xc3 || b === 0xc2) && i + 1 < buf.length && buf[i + 1] >= 0x80 && buf[i + 1] <= 0xbf) {
         if (utf8MultiByteCount === 0) firstUtf8Line = currentLine;
         utf8MultiByteCount++;
@@ -110,7 +119,20 @@ export function inspectDatevEncoding(buf) {
   const slice = buf.subarray(startOffset);
   let text;
   if (encoding === 'utf-8-bom' || encoding === 'utf-8-no-bom') {
-    text = slice.toString('utf8');
+    try {
+      text = new TextDecoder('utf-8', { fatal: true }).decode(slice);
+    } catch {
+      issues.push({
+        severity: 'error',
+        ruleId: 'DATEV-ENC-002',
+        ruleName: 'Invalid UTF-8 byte sequence in EXTF stream',
+        line: 1,
+        column: 1,
+        message: 'EXTF file contains invalid UTF-8 byte sequence(s) (e.g., 0xFF or non-UTF-8 bytes in a UTF-8 stream).',
+        hint: 'Re-encode the file strictly as valid UTF-8 with BOM or Windows-1252 (CP1252).',
+      });
+      text = new TextDecoder('utf-8', { fatal: false }).decode(slice);
+    }
   } else {
     // Decode Windows-1252 losslessly using TextDecoder
     text = new TextDecoder('windows-1252').decode(slice);
@@ -188,6 +210,18 @@ export function parseDatevLine(line) {
   }
 
   return { fields };
+}
+
+/**
+ * Validate a 17-digit DATEV Header Col 6 timestamp (YYYYMMDDHHMMSSmmm).
+ */
+function isValidDatevTimestamp(val) {
+  if (!/^\d{17}$/.test(val)) return false;
+  if (!isValidYyyyMmDd(val.slice(0, 8))) return false;
+  const hh = Number(val.slice(8, 10));
+  const mm = Number(val.slice(10, 12));
+  const ss = Number(val.slice(12, 14));
+  return hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59 && ss >= 0 && ss <= 59;
 }
 
 /**
@@ -302,10 +336,10 @@ export function lintDatevExtf(input) {
   } else if (c5.value === '12') {
     add('warning', 'DATEV-HDR-006', 'Legacy Formatversion 12', 'Header Col 5 uses legacy Formatversion 12; Formatversion 13 is the current DATEV standard.', 1, 5);
   }
-  // Col 6: Erzeugt am YYYYMMDDHHMMSSFFF (17 digits)
+  // Col 6: Erzeugt am YYYYMMDDHHMMSSFFF (17 digits with valid calendar date & HH:MM:SS range)
   const c6 = getH(6);
-  if (c6.quoted || !/^\d{17}$/.test(c6.value) || !isValidYyyyMmDd(c6.value.slice(0, 8))) {
-    add('error', 'DATEV-HDR-007', 'Invalid Erzeugt am timestamp (Col 6)', `Header Col 6 must be an unquoted 17-digit timestamp YYYYMMDDHHMMSSFFF, got ${c6.raw || '<empty>'}.`, 1, 6);
+  if (c6.quoted || !isValidDatevTimestamp(c6.value)) {
+    add('error', 'DATEV-HDR-007', 'Invalid Erzeugt am timestamp (Col 6)', `Header Col 6 must be an unquoted 17-digit valid timestamp YYYYMMDDHHMMSSmmm (HH 00-23, MM 00-59, SS 00-59), got ${c6.raw || '<empty>'}.`, 1, 6);
   }
   // Col 11: Beraternummer (4-7 digits)
   const c11 = getH(11);
@@ -521,7 +555,9 @@ export function lintDatevExtf(input) {
       }
     }
 
-    const matchKey = `${umsatz.value}|${col(7).value}|${col(8).value}|${bdat.value}|${bf1.value}`;
+    const parsedUmsatz = parseDecimal(umsatz.value, { decimalSep: ',' });
+    const normUmsatz = parsedUmsatz !== null ? parsedUmsatz.toString() : umsatz.value;
+    const matchKey = `${normUmsatz}|${col(7).value}|${col(8).value}|${bdat.value}|${bf1.value}`;
     if (gu.value === '1') {
       stornoEntries.push({ lineNo, sh: sh.value, matchKey, bf1: bf1.value });
     } else {

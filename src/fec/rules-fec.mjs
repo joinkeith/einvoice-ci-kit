@@ -273,29 +273,53 @@ export function parseFecDate(raw) {
 }
 
 /**
+ * Check whether any scaled BigInt value (scale 10^4) has non-zero sub-cent digits.
+ * @param {...bigint} values
+ * @returns {boolean}
+ */
+function hasSubCent(...values) {
+  for (const v of values) {
+    const abs = v < ZERO ? -v : v;
+    if (abs % 100n !== ZERO) return true;
+  }
+  return false;
+}
+
+/**
+ * Format a scaled BigInt with 4 decimal places when sub-cent precision is present, else 2.
+ * @param {bigint} value
+ * @param {boolean} [subCent]
+ * @returns {string}
+ */
+function formatFecAmount(value, subCent = hasSubCent(value)) {
+  return formatDecimal(value, subCent ? 4 : 2);
+}
+
+/**
  * Parse a FEC Debit/Credit amount string using BigInt fixed-point arithmetic.
- * Empty string represents 0. Negative numbers, thousands separators, and non-numeric strings fail.
+ * Empty string represents 0. Negative numbers, thousands separators, unsupported >4-decimal
+ * non-zero digits, and non-numeric strings fail.
  * @param {string} raw
  */
 function parseFecAmount(raw) {
   const s = String(raw ?? '').trim();
   if (s === '') {
-    return { valid: true, value: ZERO, sep: null, negative: false };
+    return { valid: true, value: ZERO, sep: null, negative: false, excessPrecision: false };
   }
   const negMatch = /^-(\d+)(?:([.,])(\d+))?$/.exec(s);
   if (negMatch) {
-    return { valid: false, value: null, sep: negMatch[2] || null, negative: true };
+    return { valid: false, value: null, sep: negMatch[2] || null, negative: true, excessPrecision: false };
   }
   const posMatch = /^\+?(\d+)(?:([.,])(\d+))?$/.exec(s);
   if (!posMatch) {
-    return { valid: false, value: null, sep: null, negative: false };
+    return { valid: false, value: null, sep: null, negative: false, excessPrecision: false };
   }
   const sep = posMatch[2] || null;
   const parsed = parseDecimal(s, { decimalSep: sep ?? '.' });
   if (parsed === null) {
-    return { valid: false, value: null, sep, negative: false };
+    return { valid: false, value: null, sep, negative: false, excessPrecision: true };
   }
-  return { valid: true, value: parsed, sep, negative: false };
+  return { valid: true, value: parsed, sep, negative: false, excessPrecision: false };
 }
 
 /**
@@ -479,17 +503,25 @@ function checkSequenceContinuity(seqRows, findings) {
     distinctJournals.add(row.journalCode);
 
     if (!byPrefixGlobal.has(token.prefix)) {
-      byPrefixGlobal.set(token.prefix, { nums: new Map(), journals: new Set() });
+      byPrefixGlobal.set(token.prefix, {
+        nums: new Map(),
+        journals: new Set(),
+        hasCrossJournalOverlap: false,
+      });
     }
     const gEntry = byPrefixGlobal.get(token.prefix);
     gEntry.journals.add(row.journalCode);
-    if (!gEntry.nums.has(token.num)) {
+    const existing = gEntry.nums.get(token.num);
+    if (!existing) {
       gEntry.nums.set(token.num, {
         num: token.num,
         line: row.line,
         width: token.width,
         raw: row.ecritureNum,
+        journalCode: row.journalCode,
       });
+    } else if (existing.journalCode !== row.journalCode) {
+      gEntry.hasCrossJournalOverlap = true;
     }
 
     const jpKey = `${row.journalCode}\0${token.prefix}`;
@@ -512,10 +544,11 @@ function checkSequenceContinuity(seqRows, findings) {
   }
 
   // Identify prefixes that form a strictly contiguous global sequence across multiple journals
+  // without any EcritureNum colliding across different JournalCodes
   const contiguousGlobalPrefixes = new Set();
   if (distinctJournals.size > 1) {
     for (const [prefix, gEntry] of byPrefixGlobal.entries()) {
-      if (gEntry.journals.size <= 1) continue;
+      if (gEntry.journals.size <= 1 || gEntry.hasCrossJournalOverlap) continue;
       const sorted = Array.from(gEntry.nums.values()).sort((a, b) =>
         a.num < b.num ? -1 : a.num > b.num ? 1 : 0
       );
@@ -572,7 +605,7 @@ function checkCaisseBalances(caisseMap, findings) {
             'Caisse (53*) end-of-day credit balance',
             'error',
             lastLineOfDay,
-            `Cash account ${compteNum} has a negative (credit) end-of-day balance of ${formatDecimal(running)} on ${currentDate} (last entry at line ${lastLineOfDay}).`,
+            `Cash account ${compteNum} has a negative (credit) end-of-day balance of ${formatFecAmount(running)} on ${currentDate} (last entry at line ${lastLineOfDay}).`,
             'Reconcile cash receipts and disbursements for this date; physical cash (compte 53) cannot end a day below 0.00.',
             COL_INDEX.CompteNum + 1
           )
@@ -696,7 +729,9 @@ function processDataRow(cols, lineNo, rowIndex, state, findings) {
     if (!parsed.valid) {
       const reason = parsed.negative
         ? `negative value "${raw}" is forbidden in ${fieldName}`
-        : `invalid numeric format "${raw}" in ${fieldName}`;
+        : parsed.excessPrecision
+          ? `invalid numeric format "${raw}" in ${fieldName} (non-zero digits beyond 4 decimal places are not supported)`
+          : `invalid numeric format "${raw}" in ${fieldName}`;
       findings.push(
         makeFinding(
           'FEC-AMT-001',
@@ -747,13 +782,14 @@ function processDataRow(cols, lineNo, rowIndex, state, findings) {
   const credit = creditParsed.value;
 
   if (debit > ZERO && credit > ZERO) {
+    const subCent = hasSubCent(debit, credit);
     findings.push(
       makeFinding(
         'FEC-AMT-002',
         'Simultaneous positive Debit and Credit on same line',
         'error',
         lineNo,
-        `Line ${lineNo}: both Debit (${formatDecimal(debit)}) and Credit (${formatDecimal(credit)}) are greater than zero on the same posting line.`,
+        `Line ${lineNo}: both Debit (${formatFecAmount(debit, subCent)}) and Credit (${formatFecAmount(credit, subCent)}) are greater than zero on the same posting line.`,
         'Split into separate debit and credit lines so each line carries an amount on only one side.',
         COL_INDEX.Debit + 1
       )
@@ -927,6 +963,7 @@ export function lintFecBuffer(input) {
   for (const entry of state.entries.values()) {
     if (entry.debit !== entry.credit) {
       const diff = entry.debit - entry.credit;
+      const subCent = hasSubCent(entry.debit, entry.credit, diff);
       const span =
         entry.firstLine === entry.lastLine
           ? `line ${entry.firstLine}`
@@ -937,7 +974,7 @@ export function lintFecBuffer(input) {
           'Unbalanced accounting entry',
           'error',
           entry.firstLine,
-          `Entry ${entry.journalCode}/${entry.ecritureNum} (${span}) is unbalanced: Debit=${formatDecimal(entry.debit)}, Credit=${formatDecimal(entry.credit)}, diff=${formatDecimal(diff)}.`,
+          `Entry ${entry.journalCode}/${entry.ecritureNum} (${span}) is unbalanced: Debit=${formatFecAmount(entry.debit, subCent)}, Credit=${formatFecAmount(entry.credit, subCent)}, diff=${formatFecAmount(diff, subCent)}.`,
           'Verify all lines of this EcritureNum so that total Debit equals total Credit to the exact cent.',
           COL_INDEX.Debit + 1
         )
@@ -948,13 +985,14 @@ export function lintFecBuffer(input) {
   // Whole-file balance check (FEC-BAL-002)
   if (state.totalDebit !== state.totalCredit) {
     const diff = state.totalDebit - state.totalCredit;
+    const subCent = hasSubCent(state.totalDebit, state.totalCredit, diff);
     findings.push(
       makeFinding(
         'FEC-BAL-002',
         'Unbalanced FEC file grand total',
         'error',
         1,
-        `Grand total across file is unbalanced: total Debit=${formatDecimal(state.totalDebit)}, total Credit=${formatDecimal(state.totalCredit)}, diff=${formatDecimal(diff)}.`,
+        `Grand total across file is unbalanced: total Debit=${formatFecAmount(state.totalDebit, subCent)}, total Credit=${formatFecAmount(state.totalCredit, subCent)}, diff=${formatFecAmount(diff, subCent)}.`,
         'Reconcile all unbalanced entries so total file Debit equals total file Credit.',
         COL_INDEX.Debit + 1
       )
@@ -971,7 +1009,7 @@ export function lintFecBuffer(input) {
           'Non-zero Compte 471 suspense balance',
           'error',
           acc.lastLine,
-          `Suspense account ${compteNum} (Compte d'attente) has a non-zero closing balance of ${formatDecimal(net)} (last movement at line ${acc.lastLine}).`,
+          `Suspense account ${compteNum} (Compte d'attente) has a non-zero closing balance of ${formatFecAmount(net)} (last movement at line ${acc.lastLine}).`,
           'Clear and reclassify all 471* suspense balances to definitive accounts before closing the fiscal year.',
           COL_INDEX.CompteNum + 1
         )
@@ -985,10 +1023,11 @@ export function lintFecBuffer(input) {
   // EcritureNum continuity check (FEC-SEQ-001)
   checkSequenceContinuity(state.seqRows, findings);
 
+  const totalSubCent = hasSubCent(state.totalDebit, state.totalCredit);
   meta.rowCount = rowCount;
   meta.entryCount = state.entries.size;
-  meta.totalDebit = formatDecimal(state.totalDebit);
-  meta.totalCredit = formatDecimal(state.totalCredit);
+  meta.totalDebit = formatFecAmount(state.totalDebit, totalSubCent);
+  meta.totalCredit = formatFecAmount(state.totalCredit, totalSubCent);
   meta.decimalSeparator = state.decimalSepMixed ? 'mixed' : state.decimalSep;
 
   return { findings, meta };

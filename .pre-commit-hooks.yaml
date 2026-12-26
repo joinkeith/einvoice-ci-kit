@@ -3,60 +3,60 @@
   description: Offline zero-dependency static verification for CII/UBL XML invoices and hybrid PDF/XML anti-tampering.
   entry: einvoice-lint
   language: node
-  files: '(^|/)[^/]*(invoice|xrechnung|zugferd|peppol|ubl|cii)[^/]*\.(xml|pdf)$'
+  files: '(?i)(^|/)([^/]*(invoice|xrechnung|zugferd|peppol|ubl|cii)[^/]*|.*einvoice.*)\.(xml|pdf)$'
 
 - id: datev-lint
   name: German DATEV EXTF v700/v13 Lint (Buchungsstapel)
   description: Validates CP1252/UTF-8 BOM, CRLF, 31-col header, comma Umsatz, DDMM, Belegfeld 1, and Col 118 Generalumkehr.
   entry: datev-lint
   language: node
-  files: '(^|/)[^/]*(datev|extf|buchungsstapel)[^/]*\.(csv|extf)$'
+  files: '(?i)(^|/)([^/]*(datev|extf|buchungsstapel)[^/]*|.*datev.*)\.(csv|extf)$'
 
 - id: camt053-lint
   name: ISO 20022 camt.053 Bank Statement Lint
   description: Validates camt.053.001.02..10 IBAN MOD-97, BigInt OPBD+CRDT-DBIT==CLBD reconciliation, and duplicate references.
   entry: camt053-lint
   language: node
-  files: '(^|/)[^/]*(camt|053|statement)[^/]*\.(xml|camt)$'
+  files: '(?i)(^|/)([^/]*(camt|053|statement)[^/]*|.*camt053.*)\.(xml|camt)$'
 
 - id: fec-lint
   name: French DGFiP 18-Column FEC Lint
   description: Validates Article A.47 A-1 18-col FEC balance, Compte 471 suspense, Caisse 53 overdraft, and EcritureNum sequence.
   entry: fec-lint
   language: node
-  files: '(^|/)([^/]*FEC[^/]*\.(txt|csv|tsv)|[^/]*\.fec)$'
+  files: '(?i)((^|/)([^/]*fec[^/]*|.*french-fec.*)\.(txt|csv|tsv)|\.fec)$'
 
 - id: qrbill-lint
   name: Swiss SIX SPS v2.4 QR-bill Lint
   description: Enforces Type K -> S cutover, CH/LI IBAN MOD-97, QR-IBAN (30000-31999), 27-digit Mod-10 QRR, and ISO 11649 RF SCOR.
   entry: qrbill-lint
   language: node
-  files: '\.(spc|qrbill)$'
+  files: '(?i)\.(spc|qrbill)$'
 
 - id: cbam-lint
   name: EU CBAM (EU) 2025/2083 Import Ledger Lint
   description: Validates 8-digit Annex I CN codes, 50t cumulative annual mass threshold, and (EU) 2025/2621 default-value markups.
   entry: cbam-lint
   language: node
-  files: '(^|/)[^/]*cbam[^/]*\.(csv|json)$'
+  files: '(?i)(^|/)([^/]*cbam[^/]*|.*cbam.*)\.(csv|json)$'
 
 - id: nacha-lint
   name: US NACHA ACH 94-Char Fixed-Width Lint
   description: Validates 94-char ASCII records, 1/5/6/7/8/9 chain, ABA Mod-10 routing, Entry Hash, Blocking Factor 10, and 2026 rules.
   entry: nacha-lint
   language: node
-  files: '\.(ach|nacha)$'
+  files: '(?i)\.(ach|nacha)$'
 
 - id: iris-lint
   name: US IRS IRIS 1099 (TY2026 OBBBA) & SSA EFW2 Lint
   description: Validates TIN format/fake-TIN blocking, TY2026 OBBBA thresholds, 1099-K monthly sums, and 512-char SSA EFW2 W-2 records.
   entry: iris-lint
   language: node
-  files: '(^|/)([^/]*(1099|iris)[^/]*\.csv|[^/]*\.(efw2|w2))$'
+  files: '(?i)((^|/)([^/]*(1099|iris)[^/]*|.*iris.*)\.csv|\.(efw2|w2))$'
 
 - id: qbo-ofxlint
   name: QuickBooks QBO/OFX & Bank CSV Lint
   description: Detects OL-222 poison bytes, missing INTU.BID, sign flips, duplicate FITID, and running balance drift.
   entry: qbo-ofxlint
   language: node
-  files: '\.(qbo|ofx|qfx)$'
+  files: '(?i)\.(qbo|ofx|qfx)$'

@@ -22,6 +22,17 @@ export function parseCliArgs(argv, valueFlags = new Set(), booleanFlags = null) 
 
   const isAllowed = (key) => !strict || valueFlags.has(key) || booleanFlags.has(key);
 
+  const validateFlagValue = (flagLabel, key, val) => {
+    if (val === undefined || val === '') {
+      throw new Error(`Missing or empty value for ${flagLabel}`);
+    }
+    const allowNegativeNumber = key === 'opening';
+    if (val.startsWith('-') && !(allowNegativeNumber && /^-\d/.test(val))) {
+      throw new Error(`Missing value for ${flagLabel} (got option-like token "${val}")`);
+    }
+    return val;
+  };
+
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--') {
@@ -39,7 +50,7 @@ export function parseCliArgs(argv, valueFlags = new Set(), booleanFlags = null) 
         if (strict && !valueFlags.has(key)) {
           throw new Error(`Option --${key} does not take a value`);
         }
-        flags[key] = val;
+        flags[key] = validateFlagValue(`--${key}`, key, val);
       } else {
         const key = arg.slice(2);
         if (!key || !isAllowed(key)) {
@@ -49,7 +60,7 @@ export function parseCliArgs(argv, valueFlags = new Set(), booleanFlags = null) 
           if (i + 1 >= argv.length) {
             throw new Error(`Missing value for --${key}`);
           }
-          flags[key] = argv[++i];
+          flags[key] = validateFlagValue(`--${key}`, key, argv[++i]);
         } else {
           flags[key] = true;
         }
@@ -63,10 +74,10 @@ export function parseCliArgs(argv, valueFlags = new Set(), booleanFlags = null) 
       else if (short === 'v' && isAllowed('version')) flags.version = true;
       else if (short === 'f' && isAllowed('format')) {
         if (i + 1 >= argv.length) throw new Error('Missing value for -f');
-        flags.format = argv[++i];
+        flags.format = validateFlagValue('-f', 'format', argv[++i]);
       } else if (short === 'o' && isAllowed('output')) {
         if (i + 1 >= argv.length) throw new Error('Missing value for -o');
-        flags.output = argv[++i];
+        flags.output = validateFlagValue('-o', 'output', argv[++i]);
       } else {
         throw new Error(`Unknown option: ${arg}`);
       }

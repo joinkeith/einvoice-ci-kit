@@ -336,13 +336,16 @@ export function extractVisibleIbans(text) {
  */
 export function extractVisibleAmounts(lines) {
   const totalKeywordRe = /\b(?:grand\s*total|total\s*(?:due|payable|amount|gross)?|amount\s*due|balance\s*due|gesamtbetrag|gesamtsumme|rechnungsbetrag|endbetrag|brutto(?:betrag)?|zahlbetrag|summe\s*brutto|zu\s*zahlen)\b/i;
-  const amountRe = /(?:[€$£]|EUR|USD|GBP|CHF)?\s*-?\d{1,3}(?:[.,]\d{3})*[.,]\d{2}\s*(?:[€$£]|EUR|USD|GBP|CHF)?/g;
+  // Support both thousands-grouped (1.190,00 / 1,190.00) and ungrouped arbitrary-length integers (1190.00 / 1190,00),
+  // anchored so we never match mid-number (e.g., never extracting 190.00 from 1190.00 or dates like 15.12.2026).
+  const amountRe = /(?:(?:[€$£]|\b(?:EUR|USD|GBP|CHF))\s*)?(?<![0-9.,])-?(?:\d{1,3}(?:\.\d{3})+,\d{2}|\d{1,3}(?:,\d{3})+\.\d{2}|\d+[.,]\d{2})(?![0-9.,])(?:\s*(?:[€$£]|(?:EUR|USD|GBP|CHF)\b))?/g;
 
   const labeledTotals = [];
   const allAmounts = [];
 
   for (const line of lines) {
     const foundInLine = [];
+    amountRe.lastIndex = 0;
     let m;
     while ((m = amountRe.exec(line)) !== null) {
       const val = parseLooseAmount(m[0]);

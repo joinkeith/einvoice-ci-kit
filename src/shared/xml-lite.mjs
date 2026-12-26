@@ -19,6 +19,17 @@ const NAMED_ENTITIES = {
  * @param {number} [baseOffset=0]
  * @returns {string}
  */
+function isValidXmlCharCode(code) {
+  return (
+    code === 0x09 ||
+    code === 0x0a ||
+    code === 0x0d ||
+    (code >= 0x20 && code <= 0xd7ff) ||
+    (code >= 0xe000 && code <= 0xfffd) ||
+    (code >= 0x10000 && code <= 0x10ffff)
+  );
+}
+
 export function decodeXmlEntities(text, errors = null, baseOffset = 0) {
   return text.replace(/&([^;\s<]*);?/g, (full, body, idx) => {
     if (!full.endsWith(';')) {
@@ -31,17 +42,25 @@ export function decodeXmlEntities(text, errors = null, baseOffset = 0) {
       return full;
     }
     if (body.startsWith('#x') || body.startsWith('#X')) {
-      const code = Number.parseInt(body.slice(2), 16);
-      if (Number.isNaN(code) || code < 0 || code > 0x10ffff) {
+      if (!/^#x[0-9a-fA-F]+$/.test(body)) {
         if (errors) errors.push({ message: `Invalid hex character reference "${full}"`, offset: baseOffset + idx });
+        return full;
+      }
+      const code = Number.parseInt(body.slice(2), 16);
+      if (Number.isNaN(code) || !isValidXmlCharCode(code)) {
+        if (errors) errors.push({ message: `Invalid or disallowed XML hex character reference "${full}"`, offset: baseOffset + idx });
         return full;
       }
       return String.fromCodePoint(code);
     }
     if (body.startsWith('#')) {
-      const code = Number.parseInt(body.slice(1), 10);
-      if (Number.isNaN(code) || code < 0 || code > 0x10ffff) {
+      if (!/^#[0-9]+$/.test(body)) {
         if (errors) errors.push({ message: `Invalid decimal character reference "${full}"`, offset: baseOffset + idx });
+        return full;
+      }
+      const code = Number.parseInt(body.slice(1), 10);
+      if (Number.isNaN(code) || !isValidXmlCharCode(code)) {
+        if (errors) errors.push({ message: `Invalid or disallowed XML decimal character reference "${full}"`, offset: baseOffset + idx });
         return full;
       }
       return String.fromCodePoint(code);
@@ -268,6 +287,12 @@ export function parseXml(rawXml) {
       }
       const attrName = attrMatch[1];
       const attrVal = attrMatch[2] ?? attrMatch[3] ?? '';
+      if (Object.prototype.hasOwnProperty.call(attrs, attrName)) {
+        pushError(
+          lt + 1 + rawName.length + attrMatch.index,
+          `Duplicate attribute "${attrName}" on element <${rawName}>`
+        );
+      }
       const entErrs = [];
       attrs[attrName] = decodeXmlEntities(attrVal, entErrs, lt + 1 + rawName.length + attrMatch.index);
       for (const e of entErrs) pushError(e.offset, e.message);
@@ -377,4 +402,20 @@ export function pathAll(node, segments) {
  */
 export function textOf(node) {
   return node ? node.text.trim() : '';
+}
+
+/**
+ * Resolve the XML namespace URI actually bound to `node` (by its prefix or default xmlns).
+ * Ignores unused xmlns:* declarations on the element.
+ * @param {object|null} node
+ * @returns {string}
+ */
+export function boundNamespace(node) {
+  if (!node || !node.attrs) return '';
+  const colonIdx = node.rawName.indexOf(':');
+  if (colonIdx !== -1) {
+    const prefix = node.rawName.slice(0, colonIdx);
+    return String(node.attrs[`xmlns:${prefix}`] || '');
+  }
+  return String(node.attrs.xmlns || '');
 }

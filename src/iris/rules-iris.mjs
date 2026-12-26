@@ -94,6 +94,27 @@ const HEADER_ALIASES = new Map([
   ['number_of_transactions', 'num_transactions'],
   ['transaction_count', 'num_transactions'],
   ['transactions', 'num_transactions'],
+  ['payment_type', 'payment_type'],
+  ['paymenttype', 'payment_type'],
+  ['payment_channel', 'payment_type'],
+  ['transaction_type', 'transaction_type'],
+  ['transactiontype', 'transaction_type'],
+  ['filer_type', 'filer_type'],
+  ['filertype', 'filer_type'],
+  ['pse_type', 'filer_type'],
+]);
+
+const VALID_TIN_TYPES = new Set(['SSN', 'EIN', 'ITIN']);
+const PAYMENT_CARD_VALUES = new Set([
+  'payment_card',
+  'paymentcard',
+  'card',
+  'pse_card',
+  'psecard',
+  'credit_card',
+  'debit_card',
+  'payment_card_transaction',
+  'payment_card_transactions',
 ]);
 
 function isAllSameDigit(digits) {
@@ -168,18 +189,29 @@ function checkEinDigits(digits) {
 export function validateTin(raw, type) {
   const str = raw === null || raw === undefined ? '' : String(raw).trim();
   const digits = str.replace(/[-\s]/g, '');
+  const explicitRaw = type === null || type === undefined ? '' : String(type).trim();
+  const explicit = explicitRaw.toUpperCase();
+
+  if (explicit && !VALID_TIN_TYPES.has(explicit)) {
+    return {
+      valid: false,
+      digits,
+      inferredType: explicit,
+      ruleId: 'IRIS-TIN-003',
+      reason: `Invalid recipient_tin_type "${explicitRaw}". Expected SSN, EIN, or ITIN`,
+    };
+  }
 
   if (!/^\d{9}$/.test(digits)) {
     return {
       valid: false,
       digits,
-      inferredType: type ? String(type).trim().toUpperCase() : 'UNKNOWN',
+      inferredType: explicit || 'UNKNOWN',
       ruleId: 'IRIS-TIN-001',
       reason: `TIN "${str}" must contain exactly 9 numeric digits after stripping hyphens and spaces`,
     };
   }
 
-  const explicit = type ? String(type).trim().toUpperCase() : '';
   let resolvedType = explicit;
   if (!resolvedType) {
     if (/^\d{2}-\d{7}$/.test(str)) {
@@ -301,6 +333,8 @@ export function parseCsvRfc4180(rawText) {
   let fields = [];
   let field = '';
   let inQuotes = false;
+  let justClosedQuote = false;
+  let quoteErrorReported = false;
   let fieldStart = true;
   let line = 1;
   let rowStartLine = 1;
@@ -316,6 +350,8 @@ export function parseCsvRfc4180(rawText) {
           i++;
         } else {
           inQuotes = false;
+          justClosedQuote = true;
+          quoteErrorReported = false;
         }
       } else {
         if (ch === '\r') {
@@ -332,9 +368,58 @@ export function parseCsvRfc4180(rawText) {
       continue;
     }
 
+    if (justClosedQuote) {
+      if (ch === ',') {
+        fields.push(field);
+        field = '';
+        fieldStart = true;
+        justClosedQuote = false;
+        quoteErrorReported = false;
+        sawAnyCharInRow = true;
+        continue;
+      }
+      if (ch === '\r' || ch === '\n') {
+        if (ch === '\r' && text[i + 1] === '\n') i++;
+        fields.push(field);
+        rows.push({ line: rowStartLine, fields });
+        fields = [];
+        field = '';
+        fieldStart = true;
+        justClosedQuote = false;
+        quoteErrorReported = false;
+        sawAnyCharInRow = false;
+        line++;
+        rowStartLine = line;
+        continue;
+      }
+      if (!quoteErrorReported) {
+        errors.push({
+          line: rowStartLine,
+          message: `Unexpected character "${ch}" after closing quote in CSV field`,
+        });
+        quoteErrorReported = true;
+      }
+      field += ch;
+      sawAnyCharInRow = true;
+      continue;
+    }
+
     if (fieldStart && ch === '"') {
       inQuotes = true;
       fieldStart = false;
+      sawAnyCharInRow = true;
+      continue;
+    }
+
+    if (!fieldStart && ch === '"') {
+      if (!quoteErrorReported) {
+        errors.push({
+          line: rowStartLine,
+          message: 'Unexpected quote character inside unquoted CSV field',
+        });
+        quoteErrorReported = true;
+      }
+      field += ch;
       sawAnyCharInRow = true;
       continue;
     }
@@ -343,6 +428,7 @@ export function parseCsvRfc4180(rawText) {
       fields.push(field);
       field = '';
       fieldStart = true;
+      quoteErrorReported = false;
       sawAnyCharInRow = true;
       continue;
     }
@@ -356,6 +442,7 @@ export function parseCsvRfc4180(rawText) {
       fields = [];
       field = '';
       fieldStart = true;
+      quoteErrorReported = false;
       sawAnyCharInRow = false;
       line++;
       rowStartLine = line;
@@ -642,17 +729,24 @@ function validateIrisRow(rowObj, headerMap, line, findings) {
       }
     }
 
-    if (taxYear !== null && taxYear >= 2026 && amountRes.ok && withheldRes.ok && withheldRes.cents === 0n) {
-      const belowAmount = amountRes.cents < OBBBA_1099K_AMOUNT_CENTS;
+    const normChannel = (v) => v.trim().toLowerCase().replace(/[\s-]+/g, '_');
+    const isPaymentCard = ['payment_type', 'transaction_type', 'filer_type'].some((col) => {
+      const val = get(col);
+      return val !== '' && PAYMENT_CARD_VALUES.has(normChannel(val));
+    });
+
+    if (!isPaymentCard && taxYear !== null && taxYear >= 2026 && amountRes.ok && withheldRes.ok && withheldRes.cents === 0n) {
+      // IRC §6050W(e) TPSO dual threshold: strictly > $20,000.00 AND strictly > 200 transactions
+      const belowAmount = amountRes.cents <= OBBBA_1099K_AMOUNT_CENTS;
       const belowTxns = numTxns !== null && numTxns <= OBBBA_1099K_TXN_THRESHOLD;
       if (belowAmount || belowTxns) {
         pushFinding(findings, {
           ruleId: 'IRIS-OBBBA-002',
-          ruleName: 'TY2026 OBBBA 1099-K Dual Threshold ($20,000 AND >200 Transactions)',
+          ruleName: 'TY2026 OBBBA 1099-K Dual Threshold (>$20,000 AND >200 Transactions)',
           severity: 'warning',
           line,
-          message: `1099-K TY${taxYear} (${formatUsdCents(amountRes.cents)}, ${numTxns === null ? 'unspecified' : numTxns} transactions) is below the OBBBA federal dual threshold ($20,000.00 AND >200 transactions) with $0.00 withheld.`,
-          hint: 'Under TY2026 OBBBA, federal 1099-K reporting requires BOTH >= $20,000.00 AND > 200 transactions (unless federal withholding or lower state thresholds apply).',
+          message: `1099-K TY${taxYear} (${formatUsdCents(amountRes.cents)}, ${numTxns === null ? 'unspecified' : numTxns} transactions) does not exceed the OBBBA federal TPSO dual threshold (>$20,000.00 AND >200 transactions) with $0.00 withheld.`,
+          hint: 'Under TY2026 OBBBA, federal TPSO 1099-K reporting requires BOTH > $20,000.00 AND > 200 transactions (payment card transactions have no federal threshold; set payment_type=payment_card if applicable).',
           category: 'IRS-IRIS-1099',
         });
       }
@@ -696,8 +790,21 @@ export function lintIris1099Csv(rawText) {
   const headerRow = rows[0];
   const headerMap = new Map();
   for (let i = 0; i < headerRow.fields.length; i++) {
-    const canonical = normalizeHeaderName(headerRow.fields[i]);
-    if (canonical && !headerMap.has(canonical)) {
+    const rawHeader = headerRow.fields[i];
+    const canonical = normalizeHeaderName(rawHeader);
+    if (!canonical) continue;
+    if (headerMap.has(canonical)) {
+      pushFinding(findings, {
+        ruleId: 'IRIS-CSV-004',
+        ruleName: 'No Duplicate CSV Column Headers',
+        severity: 'error',
+        line: headerRow.line,
+        column: i + 1,
+        message: `Duplicate normalized CSV column header "${canonical}" (raw "${rawHeader.trim()}" at column ${i + 1}).`,
+        hint: 'Remove or rename duplicate columns (including aliases that map to the same canonical field).',
+        category: 'IRS-IRIS-1099',
+      });
+    } else {
       headerMap.set(canonical, i);
     }
   }
@@ -862,40 +969,56 @@ function validateRwRecord(rec, employerBlock, findings) {
     });
   }
 
-  // Box 4 vs round(Box 3 * 6.2%) tolerance $1.00 (100 cents)
-  if (validFlags.box3 && validFlags.box4 && values.box3 > 0n) {
-    const expectedBox4 = (values.box3 * 62n + 500n) / 1000n;
-    const diff = values.box4 >= expectedBox4 ? values.box4 - expectedBox4 : expectedBox4 - values.box4;
-    if (diff > 100n) {
+  // Social Security tax base = Box 3 (SS Wages) + Box 7 (SS Tips) per IRS W-2 instructions
+  if (validFlags.box3 && validFlags.box7 && validFlags.box4) {
+    const ssBase = values.box3 + values.box7;
+    if (ssBase === 0n && values.box4 > 0n) {
       pushFinding(findings, {
         ruleId: 'EFW2-RW-004',
         ruleName: 'Social Security Tax Withheld (6.2%) Consistency',
-        severity: 'warning',
+        severity: 'error',
         line,
         column: 221,
-        message: `RW Box 4 Social Security Tax (${formatUsdCents(values.box4)}) differs from 6.2% of Box 3 (${formatUsdCents(expectedBox4)}) by ${formatUsdCents(diff)} (> $1.00).`,
-        hint: 'Verify employee OASDI withholding matches 6.2% of Box 3 Social Security Wages.',
+        message: `RW Box 4 Social Security Tax (${formatUsdCents(values.box4)}) is non-zero while Box 3 + Box 7 Social Security base is $0.00.`,
+        hint: 'Ensure Box 3 Social Security Wages and/or Box 7 Social Security Tips are populated whenever Box 4 tax is withheld.',
         category: 'SSA-EFW2',
       });
+    } else if (ssBase > 0n) {
+      const expectedBox4 = (ssBase * 62n + 500n) / 1000n;
+      const diff = values.box4 >= expectedBox4 ? values.box4 - expectedBox4 : expectedBox4 - values.box4;
+      if (diff > 100n) {
+        pushFinding(findings, {
+          ruleId: 'EFW2-RW-004',
+          ruleName: 'Social Security Tax Withheld (6.2%) Consistency',
+          severity: 'warning',
+          line,
+          column: 221,
+          message: `RW Box 4 Social Security Tax (${formatUsdCents(values.box4)}) differs from 6.2% of Box 3 + Box 7 (${formatUsdCents(ssBase)} -> ${formatUsdCents(expectedBox4)}) by ${formatUsdCents(diff)} (> $1.00).`,
+          hint: 'Verify employee OASDI withholding matches 6.2% of combined Box 3 Social Security Wages + Box 7 Social Security Tips.',
+          category: 'SSA-EFW2',
+        });
+      }
     }
   }
 
-  // TY >= 2026 OASDI wage base limit ($184,500.00)
+  // TY >= 2026 OASDI wage base limit ($184,500.00) on combined Box 3 + Box 7
   if (
     employerBlock &&
     employerBlock.taxYear !== null &&
     employerBlock.taxYear >= 2026 &&
     validFlags.box3 &&
-    values.box3 > OASDI_2026_LIMIT_CENTS
+    validFlags.box7 &&
+    values.box3 + values.box7 > OASDI_2026_LIMIT_CENTS
   ) {
+    const ssBase = values.box3 + values.box7;
     pushFinding(findings, {
       ruleId: 'EFW2-RW-005',
       ruleName: 'TY2026 Social Security (OASDI) Wage Base Cap',
       severity: 'warning',
       line,
       column: 210,
-      message: `RW Box 3 Social Security Wages (${formatUsdCents(values.box3)}) exceeds the TY${employerBlock.taxYear} OASDI wage base cap (${formatUsdCents(OASDI_2026_LIMIT_CENTS)}).`,
-      hint: 'Cap Box 3 Social Security Wages at $184,500.00 for TY2026.',
+      message: `RW combined Box 3 + Box 7 Social Security Wages & Tips (${formatUsdCents(ssBase)}) exceeds the TY${employerBlock.taxYear} OASDI wage base cap (${formatUsdCents(OASDI_2026_LIMIT_CENTS)}).`,
+      hint: 'Cap combined Box 3 + Box 7 Social Security wages and tips at $184,500.00 for TY2026.',
       category: 'SSA-EFW2',
     });
   }
@@ -908,6 +1031,7 @@ function validateRwRecord(rec, employerBlock, findings) {
     employerBlock.totals.box4 += values.box4;
     employerBlock.totals.box5 += values.box5;
     employerBlock.totals.box6 += values.box6;
+    employerBlock.totals.box7 += values.box7;
   }
 }
 
@@ -936,6 +1060,7 @@ function validateRtRecord(rec, employerBlock, findings) {
     { key: 'box4', label: 'Box 4 Social Security Tax Total', start: 55, slice: text.slice(54, 69) },
     { key: 'box5', label: 'Box 5 Medicare Wages Total', start: 70, slice: text.slice(69, 84) },
     { key: 'box6', label: 'Box 6 Medicare Tax Total', start: 85, slice: text.slice(84, 99) },
+    { key: 'box7', label: 'Box 7 Social Security Tips Total', start: 100, slice: text.slice(99, 114) },
   ];
 
   for (const spec of totalSpecs) {
@@ -1135,7 +1260,7 @@ export function lintEfw2(rawText) {
         taxYear,
         rwCount: 0,
         closedByRt: false,
-        totals: { box1: 0n, box2: 0n, box3: 0n, box4: 0n, box5: 0n, box6: 0n },
+        totals: { box1: 0n, box2: 0n, box3: 0n, box4: 0n, box5: 0n, box6: 0n, box7: 0n },
       };
       continue;
     }

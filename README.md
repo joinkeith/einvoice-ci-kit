@@ -12,7 +12,7 @@ Offline, zero-upload static verification for **`XRechnung 3.0.2` (CII & UBL 2.1)
 
 ---
 
-## 8-in-1 Zero-Upload Compliance Checkers (`v1.4.0`)
+## 8-in-1 Zero-Upload Compliance Checkers (`v1.4.1`)
 
 Every CLI runs **100% locally with zero network calls and zero external npm dependencies**, enforces a **strict fail-closed option allowlist** (unknown flags like `--strict-germ` or `--badflag` exit `2` immediately), and outputs **`text`**, **`json`**, **`sarif` (2.1.0)**, **`markdown`**, and **self-contained printable dark-theme `html` audit reports**:
 
@@ -105,7 +105,7 @@ Block broken invoices, DATEV exports, FEC files, CBAM ledgers, NACHA batches, an
 ```yaml
 repos:
   - repo: https://github.com/joinkeith/einvoice-ci-kit
-    rev: v1.4.0
+    rev: v1.4.1
     hooks:
       - id: einvoice-lint
       - id: datev-lint
@@ -123,15 +123,15 @@ repos:
 Built on `node:22-alpine` with **zero `npm install`**, non-root `USER node`, and all 10 CLI commands pre-linked in `/usr/local/bin` for air-gapped finance & payroll pipelines:
 
 ```bash
-docker build -t einvoice-ci-kit:1.4.0 .
+docker build -t einvoice-ci-kit:1.4.1 .
 
 # Run completely offline (--network=none) and emit a printable HTML audit report
 docker run --rm --network=none -v "$PWD:/workspace:ro" \
-  einvoice-ci-kit:1.4.0 --format html /workspace/examples/01-einvoice-xrechnung/valid-xrechnung-302.xml > audit.html
+  einvoice-ci-kit:1.4.1 --format html /workspace/examples/01-einvoice-xrechnung/valid-xrechnung-302.xml > audit.html
 
 # Invoke any of the other 8 engines via --entrypoint
 docker run --rm --network=none -v "$PWD:/workspace:ro" \
-  --entrypoint nacha-lint einvoice-ci-kit:1.4.0 /workspace/examples/07-us-nacha-ach/valid-nacha.ach
+  --entrypoint nacha-lint einvoice-ci-kit:1.4.1 /workspace/examples/07-us-nacha-ach/valid-nacha.ach
 ```
 
 ---
@@ -199,7 +199,7 @@ import {
 See [`docs/benchmarks.md`](./docs/benchmarks.md) for full throughput measurements across all 12 workloads and the **official KoSIT Validator 1.6.3 11/11 alignment matrix**.
 
 ```bash
-npm test             # 335+ adversarial & edge-case tests (zero external deps, Node built-in runner)
+npm test             # 379+ adversarial & edge-case tests (zero external deps, Node built-in runner)
 npm run demo:all     # Live 8-standard valid/invalid interception matrix
 npm run lint:self    # End-to-end smoke check across all 9 CLIs
 npm run verify:kosit # Official KoSIT 1.6.3 differential check (skips gracefully if JAR absent)

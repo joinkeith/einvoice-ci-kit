@@ -6,8 +6,21 @@
  * BT-1, BT-2, BT-3, BT-5, BT-9, BT-10, BT-20, BT-24, BT-27, BT-31, BT-34, BT-44, BT-49, BT-81, BT-84, BT-106, BT-109, BT-110, BT-112, BT-115.
  */
 
-import { parseXml, child, children, path, pathAll, textOf } from '../shared/xml-lite.mjs';
-import { parseDecimal, formatDecimal, absDiff, withinTolerance, CENT, ZERO } from '../shared/decimal.mjs';
+import { parseXml, child, children, path, textOf } from '../shared/xml-lite.mjs';
+import { parseDecimal, roundToCents, formatDecimal, absDiff, CENT, ZERO } from '../shared/decimal.mjs';
+
+// Official CEF Electronic Address Scheme (EAS) code list used by Peppol BIS Billing 3.0 & XRechnung 3.0
+export const VALID_EAS_SCHEMES = new Set([
+  '0002', '0007', '0009', '0037', '0060', '0088', '0096', '0097', '0106', '0130',
+  '0135', '0142', '0151', '0183', '0184', '0188', '0190', '0191', '0192', '0193',
+  '0195', '0196', '0198', '0199', '0200', '0201', '0202', '0204', '0208', '0209',
+  '0210', '0211', '0212', '0213', '0215', '0216', '0218', '0221', '0230',
+  '9901', '9910', '9913', '9914', '9915', '9918', '9919', '9920', '9922', '9923',
+  '9924', '9925', '9926', '9927', '9928', '9929', '9930', '9931', '9932', '9933',
+  '9934', '9935', '9936', '9937', '9938', '9939', '9940', '9941', '9942', '9943',
+  '9944', '9945', '9946', '9947', '9948', '9949', '9950', '9951', '9952', '9953',
+  '9955', '9957', '9959', 'AN', 'AQ', 'AS', 'AU', 'EM',
+]);
 
 const ALLOWED_XRECHNUNG_TYPE_CODES = new Set(['326', '380', '384', '389', '381', '875', '876', '877']);
 const ALLOWED_EN16931_TYPE_CODES = new Set([
@@ -209,6 +222,21 @@ export function lintCiiXml(xmlText, opts = {}) {
     );
   }
 
+  // BT-23: Business process identifier (mandatory in XRechnung 3.0.2 / strictGerman)
+  const bpCtxNode = path(root, ['ExchangedDocumentContext', 'BusinessProcessSpecifiedDocumentContextParameter', 'ID']);
+  const businessProcessId = textOf(bpCtxNode);
+  if (enforceGerman && !businessProcessId) {
+    add(
+      'error',
+      'BT-23',
+      'Missing Business Process Identifier (BT-23)',
+      'XRechnung 3.0 requires ExchangedDocumentContext/BusinessProcessSpecifiedDocumentContextParameter/ID (BT-23).',
+      docCtxNode?.line || root.line,
+      1,
+      'Add <ram:BusinessProcessSpecifiedDocumentContextParameter><ram:ID>urn:fdc:peppol.eu:2017:poacc:billing:01:1.0</ram:ID></ram:BusinessProcessSpecifiedDocumentContextParameter>.'
+    );
+  }
+
   // ExchangedDocument: BT-1, BT-2, BT-3
   const doc = child(root, 'ExchangedDocument');
   if (!doc) {
@@ -381,22 +409,46 @@ export function lintCiiXml(xmlText, opts = {}) {
       );
     }
 
-    // BT-34 Seller Electronic Address (XRechnung 3.0 mandatory)
+    // BT-34 / BR-62 Seller Electronic Address (XRechnung 3.0 mandatory; @schemeID mandatory whenever present)
     const sellerUri = path(seller, ['URIUniversalCommunication', 'URIID']);
-    if (enforceGerman && !textOf(sellerUri)) {
+    const sellerUriVal = textOf(sellerUri);
+    const sellerUriScheme = (sellerUri?.attrs?.schemeID || '').trim();
+    if (!sellerUriVal) {
+      if (enforceGerman) {
+        add(
+          'error',
+          'BT-34',
+          'Missing Seller Electronic Address',
+          'XRechnung 3.0 requires Seller URIUniversalCommunication/URIID (BT-34) with schemeID (e.g., EM).',
+          sellerUri?.line || seller.line,
+          1,
+          'Add <ram:URIUniversalCommunication><ram:URIID schemeID="EM">billing@example.de</ram:URIID></ram:URIUniversalCommunication>.'
+        );
+      }
+    } else if (!sellerUriScheme) {
       add(
         'error',
-        'BT-34',
-        'Missing Seller Electronic Address',
-        'XRechnung 3.0 requires Seller URIUniversalCommunication/URIID (BT-34) with schemeID (e.g., EM).',
-        seller.line,
-        1,
-        'Add <ram:URIUniversalCommunication><ram:URIID schemeID="EM">billing@example.de</ram:URIID></ram:URIUniversalCommunication>.'
+        'BR-62',
+        'Missing schemeID on Seller Electronic Address (BT-34)',
+        'Seller URIUniversalCommunication/URIID (BT-34) must specify a non-empty EAS schemeID attribute (BR-62).',
+        sellerUri.line,
+        sellerUri.column,
+        'Add schemeID="EM" (or another valid CEF EAS code) to Seller <ram:URIID>.'
+      );
+    } else if (!VALID_EAS_SCHEMES.has(sellerUriScheme)) {
+      add(
+        'error',
+        'BR-62',
+        'Invalid EAS schemeID on Seller Electronic Address (BT-34)',
+        `Seller URIUniversalCommunication/URIID schemeID="${sellerUriScheme}" is not in the official CEF EAS code list (BR-62).`,
+        sellerUri.line,
+        sellerUri.column,
+        'Use a valid CEF EAS schemeID such as EM, 0204, 0208, 9925, or 0088.'
       );
     }
   }
 
-  // BuyerTradeParty checks: BT-44, BR-DE-8, BR-DE-9, BT-49
+  // BuyerTradeParty checks: BT-44, BR-DE-8, BR-DE-9, BT-49, BR-63
   const buyer = child(agreement, 'BuyerTradeParty');
   if (!buyer) {
     add('error', 'BG-7', 'Missing BuyerTradeParty', 'Missing <ram:BuyerTradeParty> (BG-7).', agreement?.line || tx.line, 1);
@@ -416,18 +468,42 @@ export function lintCiiXml(xmlText, opts = {}) {
       if (!textOf(child(buyerAddr, 'PostcodeCode'))) {
         add('error', 'BR-DE-9', 'Missing Buyer Postcode', 'XRechnung BR-DE-9 requires Buyer PostalTradeAddress/PostcodeCode (BT-53).', buyerAddr?.line || buyer.line, 1);
       }
-      const buyerUri = path(buyer, ['URIUniversalCommunication', 'URIID']);
-      if (!textOf(buyerUri)) {
+    }
+    const buyerUri = path(buyer, ['URIUniversalCommunication', 'URIID']);
+    const buyerUriVal = textOf(buyerUri);
+    const buyerUriScheme = (buyerUri?.attrs?.schemeID || '').trim();
+    if (!buyerUriVal) {
+      if (enforceGerman) {
         add(
           'error',
           'BT-49',
           'Missing Buyer Electronic Address',
           'XRechnung 3.0 requires Buyer URIUniversalCommunication/URIID (BT-49) with schemeID (e.g., EM).',
-          buyer.line,
+          buyerUri?.line || buyer.line,
           1,
           'Add <ram:URIUniversalCommunication><ram:URIID schemeID="EM">ap@buyer.de</ram:URIID></ram:URIUniversalCommunication>.'
         );
       }
+    } else if (!buyerUriScheme) {
+      add(
+        'error',
+        'BR-63',
+        'Missing schemeID on Buyer Electronic Address (BT-49)',
+        'Buyer URIUniversalCommunication/URIID (BT-49) must specify a non-empty EAS schemeID attribute (BR-63).',
+        buyerUri.line,
+        buyerUri.column,
+        'Add schemeID="EM" (or another valid CEF EAS code) to Buyer <ram:URIID>.'
+      );
+    } else if (!VALID_EAS_SCHEMES.has(buyerUriScheme)) {
+      add(
+        'error',
+        'BR-63',
+        'Invalid EAS schemeID on Buyer Electronic Address (BT-49)',
+        `Buyer URIUniversalCommunication/URIID schemeID="${buyerUriScheme}" is not in the official CEF EAS code list (BR-63).`,
+        buyerUri.line,
+        buyerUri.column,
+        'Use a valid CEF EAS schemeID such as EM, 0204, 0208, 9925, or 0088.'
+      );
     }
   }
 
@@ -536,12 +612,56 @@ export function lintCiiXml(xmlText, opts = {}) {
     }
   }
 
+  // Document-level Allowances & Charges (BG-20 / BG-21)
+  const docAllowCharges = children(settlement, 'SpecifiedTradeAllowanceCharge');
+  let sumDocAllowances = ZERO;
+  let sumDocCharges = ZERO;
+  let docAcValid = true;
+  for (const ac of docAllowCharges) {
+    const ind = textOf(path(ac, ['ChargeIndicator', 'Indicator'])).toLowerCase();
+    const amtNode = child(ac, 'ActualAmount');
+    const amt = parseDecimal(textOf(amtNode));
+    if (amt === null) {
+      add(
+        'error',
+        ind === 'true' ? 'BT-99' : 'BT-92',
+        'Invalid document AllowanceCharge ActualAmount',
+        `SpecifiedTradeAllowanceCharge/ActualAmount is missing or non-numeric ("${textOf(amtNode)}").`,
+        amtNode?.line || ac.line,
+        amtNode?.column || 1
+      );
+      docAcValid = false;
+    } else if (ind === 'true') {
+      sumDocCharges += amt;
+    } else if (ind === 'false') {
+      sumDocAllowances += amt;
+    }
+  }
+
   const monetary = child(settlement, 'SpecifiedTradeSettlementHeaderMonetarySummation');
   let duePayableVal = null;
 
   if (!monetary) {
     add('error', 'BG-22', 'Missing Monetary Summation', 'Missing <ram:SpecifiedTradeSettlementHeaderMonetarySummation> (BG-22).', settlement.line, 1);
   } else {
+    const parseOptionalAmount = (node, ruleId, fieldName) => {
+      if (!node) return { value: ZERO, valid: true };
+      const val = parseDecimal(textOf(node));
+      if (val === null) {
+        add(
+          'error',
+          ruleId,
+          `Invalid ${fieldName}`,
+          `${fieldName} (${ruleId}) is present but has an invalid decimal value "${textOf(node)}".`,
+          node.line,
+          node.column,
+          `Provide a valid decimal amount for ${fieldName} or omit the element if not applicable.`
+        );
+        return { value: ZERO, valid: false };
+      }
+      return { value: val, valid: true };
+    };
+
     const lineTotalNode = child(monetary, 'LineTotalAmount');
     const chargeTotalNode = child(monetary, 'ChargeTotalAmount');
     const allowanceTotalNode = child(monetary, 'AllowanceTotalAmount');
@@ -553,18 +673,24 @@ export function lintCiiXml(xmlText, opts = {}) {
     const duePayableNode = child(monetary, 'DuePayableAmount');
 
     const lineTotal = parseDecimal(textOf(lineTotalNode));
-    const chargeTotal = parseDecimal(textOf(chargeTotalNode)) ?? ZERO;
-    const allowanceTotal = parseDecimal(textOf(allowanceTotalNode)) ?? ZERO;
+    const chargeParsed = parseOptionalAmount(chargeTotalNode, 'BT-108', 'ChargeTotalAmount');
+    const allowanceParsed = parseOptionalAmount(allowanceTotalNode, 'BT-107', 'AllowanceTotalAmount');
     const taxBasis = parseDecimal(textOf(taxBasisNode));
-    const taxTotal = parseDecimal(textOf(taxTotalNode)) ?? ZERO;
+    const taxTotalParsed = parseOptionalAmount(taxTotalNode, 'BT-110', 'TaxTotalAmount');
     const grandTotal = parseDecimal(textOf(grandTotalNode));
-    const prepaid = parseDecimal(textOf(prepaidNode)) ?? ZERO;
-    const rounding = parseDecimal(textOf(roundingNode)) ?? ZERO;
+    const prepaidParsed = parseOptionalAmount(prepaidNode, 'BT-113', 'TotalPrepaidAmount');
+    const roundingParsed = parseOptionalAmount(roundingNode, 'BT-114', 'RoundingAmount');
     duePayableVal = parseDecimal(textOf(duePayableNode));
+
+    const chargeTotal = chargeParsed.value;
+    const allowanceTotal = allowanceParsed.value;
+    const taxTotal = taxTotalParsed.value;
+    const prepaid = prepaidParsed.value;
+    const rounding = roundingParsed.value;
 
     if (lineTotal === null) {
       add('error', 'BT-106', 'Missing LineTotalAmount', 'Missing or invalid LineTotalAmount (BT-106).', monetary.line, 1);
-    } else if (lineSumValid && lineItems.length > 0 && !withinTolerance(lineTotal, computedLineSum, CENT)) {
+    } else if (lineSumValid && lineItems.length > 0 && roundToCents(lineTotal) !== roundToCents(computedLineSum)) {
       add(
         'error',
         'BR-CO-10',
@@ -576,11 +702,33 @@ export function lintCiiXml(xmlText, opts = {}) {
       );
     }
 
+    if (allowanceTotalNode && allowanceParsed.valid && docAcValid && roundToCents(allowanceTotal) !== roundToCents(sumDocAllowances)) {
+      add(
+        'error',
+        'BR-CO-11',
+        'AllowanceTotalAmount mismatch',
+        `BT-107 AllowanceTotalAmount (${formatDecimal(allowanceTotal)}) != sum of document allowances (${formatDecimal(sumDocAllowances)}).`,
+        allowanceTotalNode.line,
+        allowanceTotalNode.column
+      );
+    }
+
+    if (chargeTotalNode && chargeParsed.valid && docAcValid && roundToCents(chargeTotal) !== roundToCents(sumDocCharges)) {
+      add(
+        'error',
+        'BR-CO-12',
+        'ChargeTotalAmount mismatch',
+        `BT-108 ChargeTotalAmount (${formatDecimal(chargeTotal)}) != sum of document charges (${formatDecimal(sumDocCharges)}).`,
+        chargeTotalNode.line,
+        chargeTotalNode.column
+      );
+    }
+
     if (taxBasis === null) {
       add('error', 'BT-109', 'Missing TaxBasisTotalAmount', 'Missing or invalid TaxBasisTotalAmount (BT-109).', monetary.line, 1);
-    } else if (lineTotal !== null) {
+    } else if (lineTotal !== null && allowanceParsed.valid && chargeParsed.valid) {
       const expectedBasis = lineTotal - allowanceTotal + chargeTotal;
-      if (!withinTolerance(taxBasis, expectedBasis, CENT)) {
+      if (roundToCents(taxBasis) !== roundToCents(expectedBasis)) {
         add(
           'error',
           'BR-CO-13',
@@ -593,12 +741,13 @@ export function lintCiiXml(xmlText, opts = {}) {
       }
     }
 
-    // VAT Breakdown check (BR-CO-14 + per-bucket math)
+    // VAT Breakdown check (BR-45, BR-46, BR-S-09, BR-CO-14)
     const taxGroups = children(settlement, 'ApplicableTradeTax');
     if (taxGroups.length > 0) {
       let sumCalcTax = ZERO;
       let sumBasisTax = ZERO;
       let taxGroupsComplete = true;
+      let taxBasisComplete = true;
       for (const tg of taxGroups) {
         const calcNode = child(tg, 'CalculatedAmount');
         const basisNode = child(tg, 'BasisAmount');
@@ -606,13 +755,38 @@ export function lintCiiXml(xmlText, opts = {}) {
         const calcAmt = parseDecimal(textOf(calcNode));
         const basisAmt = parseDecimal(textOf(basisNode));
         const ratePct = parseDecimal(textOf(rateNode));
-        if (calcAmt !== null) sumCalcTax += calcAmt;
-        else taxGroupsComplete = false;
-        if (basisAmt !== null) sumBasisTax += basisAmt;
-        if (calcAmt !== null && basisAmt !== null && ratePct !== null) {
-          // ratePct is scaled by 10^4; basisAmt is scaled by 10^4; expected = basisAmt * ratePct / (100 * 10^4)
-          const expectedCalc = (basisAmt * ratePct) / 1000000n;
-          if (!withinTolerance(calcAmt, expectedCalc, CENT * 2n)) {
+        if (basisAmt === null) {
+          add(
+            'error',
+            'BR-45',
+            'Missing or invalid ApplicableTradeTax/BasisAmount',
+            'Each VAT breakdown (ApplicableTradeTax) must specify a valid BasisAmount (BT-116).',
+            basisNode?.line || tg.line,
+            basisNode?.column || 1
+          );
+          taxBasisComplete = false;
+        } else {
+          sumBasisTax += basisAmt;
+        }
+        if (calcAmt === null) {
+          add(
+            'error',
+            'BR-46',
+            'Missing or invalid ApplicableTradeTax/CalculatedAmount',
+            'Each VAT breakdown (ApplicableTradeTax) must specify a valid CalculatedAmount (BT-117).',
+            calcNode?.line || tg.line,
+            calcNode?.column || 1
+          );
+          taxGroupsComplete = false;
+          continue;
+        }
+        sumCalcTax += calcAmt;
+        if (basisAmt !== null && ratePct !== null) {
+          // ratePct (10^4) * basisAmt (10^4) = value in 10^-10; round half-away-from-zero to exact cents (10^8)
+          const rawTaxProd = basisAmt * ratePct;
+          const absTaxProd = rawTaxProd < 0n ? -rawTaxProd : rawTaxProd;
+          const expectedCalc = (rawTaxProd < 0n ? -1n : 1n) * ((absTaxProd + 50000000n) / 100000000n) * CENT;
+          if (roundToCents(calcAmt) !== expectedCalc) {
             add(
               'warning',
               'BR-S-09',
@@ -624,7 +798,7 @@ export function lintCiiXml(xmlText, opts = {}) {
           }
         }
       }
-      if (taxGroupsComplete && taxTotalNode && !withinTolerance(taxTotal, sumCalcTax, CENT)) {
+      if (taxGroupsComplete && taxTotalNode && taxTotalParsed.valid && roundToCents(taxTotal) !== roundToCents(sumCalcTax)) {
         add(
           'error',
           'BR-CO-14',
@@ -635,7 +809,7 @@ export function lintCiiXml(xmlText, opts = {}) {
           `Set TaxTotalAmount to ${formatDecimal(sumCalcTax)}.`
         );
       }
-      if (taxBasis !== null && sumBasisTax !== ZERO && !withinTolerance(taxBasis, sumBasisTax, CENT)) {
+      if (taxBasisComplete && taxBasis !== null && sumBasisTax !== ZERO && roundToCents(taxBasis) !== roundToCents(sumBasisTax)) {
         add(
           'warning',
           'BT-109',
@@ -649,9 +823,9 @@ export function lintCiiXml(xmlText, opts = {}) {
 
     if (grandTotal === null) {
       add('error', 'BT-112', 'Missing GrandTotalAmount', 'Missing or invalid GrandTotalAmount (BT-112).', monetary.line, 1);
-    } else if (taxBasis !== null) {
+    } else if (taxBasis !== null && taxTotalParsed.valid) {
       const expectedGrand = taxBasis + taxTotal;
-      if (!withinTolerance(grandTotal, expectedGrand, CENT)) {
+      if (roundToCents(grandTotal) !== roundToCents(expectedGrand)) {
         add(
           'error',
           'BR-CO-15',
@@ -666,9 +840,9 @@ export function lintCiiXml(xmlText, opts = {}) {
 
     if (duePayableVal === null) {
       add('error', 'BT-115', 'Missing DuePayableAmount', 'Missing or invalid DuePayableAmount (BT-115).', monetary.line, 1);
-    } else if (grandTotal !== null) {
+    } else if (grandTotal !== null && prepaidParsed.valid && roundingParsed.valid) {
       const expectedDue = grandTotal - prepaid + rounding;
-      if (!withinTolerance(duePayableVal, expectedDue, CENT)) {
+      if (roundToCents(duePayableVal) !== roundToCents(expectedDue)) {
         add(
           'error',
           'BR-CO-16',

@@ -308,7 +308,7 @@ function validateAddressBlock(addr, role, lineMap, add) {
     );
   }
 
-  if (!addr.name) {
+  if (!addr.name.trim()) {
     add('error', 'QRB-ADDR-003', 'Missing Address Name', `${role}: Name is mandatory.`, lineMap.name, 1);
   } else if (addr.name.length > 70) {
     add(
@@ -344,7 +344,7 @@ function validateAddressBlock(addr, role, lineMap, add) {
   }
 
   if (type === 'S') {
-    if (!addr.postalCode) {
+    if (!addr.postalCode.trim()) {
       add(
         'error',
         'QRB-ADDR-003',
@@ -365,7 +365,7 @@ function validateAddressBlock(addr, role, lineMap, add) {
       );
     }
 
-    if (!addr.town) {
+    if (!addr.town.trim()) {
       add(
         'error',
         'QRB-ADDR-003',
@@ -408,7 +408,7 @@ function validateAddressBlock(addr, role, lineMap, add) {
     }
   }
 
-  if (!addr.country) {
+  if (!addr.country.trim()) {
     add(
       'error',
       'QRB-ADDR-003',
@@ -522,8 +522,10 @@ function validateQrBillRecord(record, lineMap, findings, prefix = '') {
     );
   }
 
-  // Creditor (L5-L11) - mandatory
-  validateAddressBlock(record.creditor, 'Creditor', lineMap.creditor, add);
+  // Creditor (L5-L11) - mandatory (skip cascading empty-field noise if JSON creditor had invalid type)
+  if (!record._invalidCreditorType) {
+    validateAddressBlock(record.creditor, 'Creditor', lineMap.creditor, add);
+  }
 
   // Ultimate Creditor (L12-L18) - reserved, must all be empty
   if (hasAnyAddressValue(record.ultimateCreditor)) {
@@ -913,11 +915,21 @@ function normalizeJsonAmount(val) {
   return String(val);
 }
 
+function isPlainJsonObject(val) {
+  return val !== null && typeof val === 'object' && !Array.isArray(val);
+}
+
+function describeJsonType(val) {
+  if (Array.isArray(val)) return 'array';
+  return typeof val;
+}
+
 /**
  * Normalize a JSON address object into the 7 canonical SIX address fields.
+ * Rejects non-object values explicitly so callers cannot silently drop invalid types.
  */
 function normalizeJsonAddress(obj) {
-  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+  if (obj === null || obj === undefined) {
     return {
       addressType: '',
       name: '',
@@ -927,6 +939,9 @@ function normalizeJsonAddress(obj) {
       town: '',
       country: '',
     };
+  }
+  if (!isPlainJsonObject(obj)) {
+    throw new TypeError(`Expected JSON address object, got ${describeJsonType(obj)}`);
   }
   return {
     addressType: strField(obj.addressType ?? obj.type),
@@ -1048,9 +1063,57 @@ export function lintJsonQrBill(rawText) {
       };
     };
 
-    const creditor = normalizeJsonAddress(item.creditor);
-    const ultimateCreditor = normalizeJsonAddress(item.ultimateCreditor);
-    const debtor = normalizeJsonAddress(item.debtor ?? item.ultimateDebtor);
+    const validateJsonAddressFieldType = (rawVal, fieldName, line, isUltimateCreditor = false) => {
+      if (rawVal === undefined || rawVal === null) return true;
+      if (isPlainJsonObject(rawVal)) return true;
+      const gotType = describeJsonType(rawVal);
+      add(
+        'error',
+        'QRB-STRUCT-001',
+        'Invalid JSON Address Field Type',
+        `${prefix}Field "${fieldName}" must be a JSON object (got ${gotType}).`,
+        line,
+        1,
+        isUltimateCreditor
+          ? 'Omit "ultimateCreditor" or leave all Ultimate Creditor fields empty (reserved under SIX SPS).'
+          : `Provide "${fieldName}" as a JSON object with Structured Address Type "S" fields.`
+      );
+      if (isUltimateCreditor && rawVal !== '' && !(Array.isArray(rawVal) && rawVal.length === 0)) {
+        add(
+          'error',
+          'QRB-ADDR-005',
+          'Reserved Ultimate Creditor Fields Populated',
+          `${prefix}Ultimate Creditor ("ultimateCreditor") is reserved for future use under SIX SPS and must be empty or omitted.`,
+          line,
+          1,
+          'Remove or clear "ultimateCreditor".'
+        );
+      }
+      return false;
+    };
+
+    const creditorValidType = validateJsonAddressFieldType(item.creditor, 'creditor', creditorStart, false);
+    const ultCredValidType = validateJsonAddressFieldType(item.ultimateCreditor, 'ultimateCreditor', ultCredStart, true);
+    const debtorRaw = item.debtor ?? item.ultimateDebtor;
+    const debtorFieldName = item.debtor !== undefined && item.debtor !== null ? 'debtor' : 'ultimateDebtor';
+    const debtorValidType = validateJsonAddressFieldType(debtorRaw, debtorFieldName, debtorStart, false);
+    if (
+      item.debtor !== undefined &&
+      item.debtor !== null &&
+      item.ultimateDebtor !== undefined &&
+      item.ultimateDebtor !== null
+    ) {
+      validateJsonAddressFieldType(
+        item.ultimateDebtor,
+        'ultimateDebtor',
+        loc(['ultimateDebtor'], baseLine),
+        false
+      );
+    }
+
+    const creditor = creditorValidType ? normalizeJsonAddress(item.creditor) : normalizeJsonAddress(null);
+    const ultimateCreditor = ultCredValidType ? normalizeJsonAddress(item.ultimateCreditor) : normalizeJsonAddress(null);
+    const debtor = debtorValidType ? normalizeJsonAddress(debtorRaw) : normalizeJsonAddress(null);
 
     const altProcsRaw = Array.isArray(item.alternativeProcedures)
       ? item.alternativeProcedures.map((v) => strField(v))
@@ -1094,6 +1157,7 @@ export function lintJsonQrBill(rawText) {
       trailer: item.trailer !== undefined ? strField(item.trailer) : 'EPD',
       billingInfo: strField(item.billingInfo ?? item.billingInformation),
       alternativeProcedures: altProcsRaw,
+      _invalidCreditorType: !creditorValidType,
     };
 
     record._fieldEntries = collectFieldEntries(record, lineMap);
