@@ -17,7 +17,7 @@ import {
 } from '../src/shared/formatters.mjs';
 import { KOSIT_ALLOWED_EXTENSIONS, lintKositFiles } from '../src/kosit/engine.mjs';
 
-const HELP = `kosit-zugferd-lint — Zero-dependency CI linter for XRechnung 3.0.2, ZUGFeRD 2.3, DATEV EXTF v700/v13 & PDF/XML anti-tampering
+const HELP = `kosit-zugferd-lint — Zero-dependency CI linter for XRechnung 3.0.2 (CII & UBL), Peppol BIS Billing 3.0, ZUGFeRD 2.3, DATEV EXTF v700/v13 & PDF/XML anti-tampering
 
 Usage:
   kosit-zugferd-lint [options] <file-or-dir...>
@@ -25,10 +25,11 @@ Usage:
 Options:
   -f, --format <fmt>   Output format: text | json | sarif | markdown (default: text)
   -o, --output <file>  Write formatted report to a file instead of stdout
-  --mode <mode>        Force detector: auto | cii | datev | pdf (default: auto)
-  --strict-german      Enforce XRechnung BR-DE-* rules even on generic ZUGFeRD/EN16931 XML
-  --xml <path>         External CII XML path to cross-check against a detached PDF
-  --skip-embedded-cii  On PDF files, run only Visual-vs-XML anti-tampering (skip CII rules)
+  --mode <mode>        Force detector: auto | cii | ubl | datev | pdf (default: auto)
+  --strict-german      Enforce XRechnung BR-DE-* rules on generic ZUGFeRD/EN16931/UBL XML
+  --strict-peppol      Enforce Peppol BIS Billing 3.0 rules on generic UBL 2.1 XML
+  --xml <path>         External CII/UBL XML path to cross-check against a detached PDF
+  --skip-embedded-cii  On PDF files, run only Visual-vs-XML anti-tampering (skip XML rules)
   --fail-on-warning    Exit with code 1 if warnings are reported
   --no-promo           Suppress non-intrusive resource links in summary output
   -v, --version        Print version
@@ -98,6 +99,7 @@ export function main(argv = process.argv.slice(2)) {
   const results = lintKositFiles(files, {
     mode: flags.mode || 'auto',
     strictGerman: Boolean(flags['strict-german']),
+    strictPeppol: Boolean(flags['strict-peppol']),
     externalXmlPath: flags.xml,
     skipEmbeddedCii: Boolean(flags['skip-embedded-cii']),
   });

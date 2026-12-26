@@ -10,6 +10,7 @@
 
 import { performance } from 'node:perf_hooks';
 import { lintCiiXml } from '../src/kosit/rules-cii.mjs';
+import { lintUblXml } from '../src/kosit/rules-ubl.mjs';
 import { lintDatevExtf } from '../src/kosit/rules-datev.mjs';
 import { lintPdfTamper } from '../src/kosit/rules-pdf-tamper.mjs';
 import {
@@ -18,6 +19,7 @@ import {
   encodeWin1252,
   buildSyntheticHybridPdf,
 } from './generate-fixtures.mjs';
+import { buildKositCompliantUblXml } from './verify-against-kosit.mjs';
 
 function bench(name, iterations, fn) {
   // Warmup
@@ -66,8 +68,10 @@ async function run() {
     compress: true,
   });
 
+  const ublXml = buildKositCompliantUblXml();
   const results = [
     bench('XRechnung 3.0.2 CII XML (single invoice)', 500, () => lintCiiXml(xml)),
+    bench('XRechnung 3.0.2 / Peppol UBL 2.1 XML (single invoice)', 500, () => lintUblXml(ublXml)),
     bench('DATEV EXTF v700/v13 (1,000 booking rows, Win-1252)', 40, () => lintDatevExtf(datev1kBuf)),
     bench('ZUGFeRD Hybrid PDF/A-3 Anti-Tamper (FlateDecode)', 300, () => lintPdfTamper(pdfBuf)),
   ];
@@ -85,6 +89,18 @@ async function run() {
     results.push(bench('QuickBooks QBO/OFX (500 transactions)', 60, () => lintQboBuffer(qbo500, { opening: '10000.00' })));
   } catch {
     // qbo module not yet built
+  }
+
+  // Dynamically include camt.053 benchmark if src/camt/rules-camt053.mjs exists
+  try {
+    const { lintCamt053Xml } = await import('../src/camt/rules-camt053.mjs');
+    const entries = Array.from({ length: 200 }, (_, i) =>
+      `<Ntry><NtryRef>R-${i}</NtryRef><Amt Ccy="EUR">10.00</Amt><CdtDbtInd>CRDT</CdtDbtInd><Sts><Cd>BOOK</Cd></Sts><BookgDt><Dt>2026-12-15</Dt></BookgDt><AcctSvcrRef>SR-${i}</AcctSvcrRef></Ntry>`
+    ).join('\n');
+    const camt200 = `<?xml version="1.0" encoding="UTF-8"?><Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.08"><BkToCstmrStmt><GrpHdr><MsgId>BENCH-1</MsgId><CreDtTm>2026-12-26T18:00:00Z</CreDtTm></GrpHdr><Stmt><Id>S-1</Id><Acct><Id><IBAN>DE89370400440532013000</IBAN></Id><Ccy>EUR</Ccy></Acct><Bal><Tp><CdOrPrtry><Cd>OPBD</Cd></CdOrPrtry></Tp><Amt Ccy="EUR">1000.00</Amt><CdtDbtInd>CRDT</CdtDbtInd><Dt><Dt>2026-12-01</Dt></Dt></Bal><Bal><Tp><CdOrPrtry><Cd>CLBD</Cd></CdOrPrtry></Tp><Amt Ccy="EUR">3000.00</Amt><CdtDbtInd>CRDT</CdtDbtInd><Dt><Dt>2026-12-26</Dt></Dt></Bal>${entries}</Stmt></BkToCstmrStmt></Document>`;
+    results.push(bench('ISO 20022 camt.053.001.08 (200 booked entries)', 80, () => lintCamt053Xml(camt200)));
+  } catch {
+    // camt module not yet built
   }
 
   console.log(`Node ${process.version} | ${process.platform}/${process.arch} | Zero external dependencies`);

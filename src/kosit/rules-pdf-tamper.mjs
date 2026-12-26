@@ -10,6 +10,7 @@
 import zlib from 'node:zlib';
 import { parseXml } from '../shared/xml-lite.mjs';
 import { extractCiiSummary, validateIban } from './rules-cii.mjs';
+import { extractUblSummary } from './rules-ubl.mjs';
 import { parseDecimal, parseLooseAmount, formatDecimal, absDiff, withinTolerance, CENT } from '../shared/decimal.mjs';
 
 /**
@@ -410,8 +411,9 @@ export function lintPdfTamper(pdfBuf, opts = {}) {
   }
 
   const parsedXml = parseXml(xmlToCompare);
-  if (!parsedXml.root || parsedXml.root.name !== 'CrossIndustryInvoice') {
-    add('error', 'PDF-TAMPER-006', 'Corrupted embedded XML', 'Embedded XML attachment could not be parsed as a valid CrossIndustryInvoice.', 1, 1);
+  const rootName = parsedXml.root?.name;
+  if (!parsedXml.root || (rootName !== 'CrossIndustryInvoice' && rootName !== 'Invoice' && rootName !== 'CreditNote')) {
+    add('error', 'PDF-TAMPER-006', 'Corrupted embedded XML', 'Embedded XML attachment could not be parsed as a valid CrossIndustryInvoice or UBL Invoice/CreditNote.', 1, 1);
     return {
       findings,
       embeddedXml: xmlToCompare,
@@ -419,7 +421,9 @@ export function lintPdfTamper(pdfBuf, opts = {}) {
     };
   }
 
-  const xmlSummary = extractCiiSummary(parsedXml.root);
+  const xmlSummary = rootName === 'CrossIndustryInvoice'
+    ? extractCiiSummary(parsedXml.root)
+    : extractUblSummary(parsedXml.root);
   const visibleIbans = extractVisibleIbans(inspected.visibleText);
   const { labeledTotals, allAmounts } = extractVisibleAmounts(inspected.visibleLines);
 

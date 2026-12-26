@@ -70,10 +70,11 @@ describe('kosit-zugferd-lint: XRechnung 3.0.2 / ZUGFeRD 2.3 CII XML Rules', () =
     assert.ok(res.findings.some((f) => f.ruleId === 'BR-DE-2' && f.message.includes('BT-43')));
   });
 
-  it('10. flags BR-DE-17 for disallowed XRechnung TypeCode (e.g. 386 prepayment)', () => {
-    const xml = buildValidXRechnungXml({ typeCode: '386' });
-    const res = lintCiiXml(xml);
-    assert.ok(res.findings.some((f) => f.ruleId === 'BR-DE-17' && f.severity === 'error'));
+  it('10. flags BR-DE-17 warning for non-recommended TypeCode (386) and BT-3 error for invalid UNCL1001 (999)', () => {
+    const resWarn = lintCiiXml(buildValidXRechnungXml({ typeCode: '386' }));
+    assert.ok(resWarn.findings.some((f) => f.ruleId === 'BR-DE-17' && f.severity === 'warning'));
+    const resErr = lintCiiXml(buildValidXRechnungXml({ typeCode: '999' }));
+    assert.ok(resErr.findings.some((f) => f.ruleId === 'BT-3' && f.severity === 'error'));
   });
 
   it('11. flags BT-31 invalid German VAT ID format (DE + 8 digits)', () => {

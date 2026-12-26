@@ -1,7 +1,7 @@
 {
   "name": "einvoice-ci-kit",
-  "version": "1.0.0",
-  "description": "Zero-dependency CI linter & GitHub Action for XRechnung 3.0.2, ZUGFeRD 2.3, DATEV EXTF v700/v13, PDF/XML anti-tampering, and QuickBooks QBO/OFX/CSV.",
+  "version": "1.1.0",
+  "description": "Zero-dependency CI linters & GitHub Action for XRechnung 3.0.2 (CII & UBL 2.1), Peppol BIS Billing 3.0, ZUGFeRD 2.3, DATEV EXTF v700/v13, PDF/XML anti-tampering, ISO 20022 camt.053, and QuickBooks QBO/OFX/CSV.",
   "type": "module",
   "license": "MIT",
   "author": "JoinKeith <support@joinkeith.com>",
@@ -17,11 +17,15 @@
     "xrechnung",
     "zugferd",
     "factur-x",
+    "ubl",
+    "peppol",
     "en16931",
     "kosit",
     "datev",
     "extf",
     "buchungsstapel",
+    "camt053",
+    "iso20022",
     "einvoice",
     "pdf-a3",
     "qbo",
@@ -37,13 +41,15 @@
   },
   "bin": {
     "kosit-zugferd-lint": "./bin/kosit-zugferd-lint.mjs",
-    "qbo-ofxlint": "./bin/qbo-ofxlint.mjs"
+    "qbo-ofxlint": "./bin/qbo-ofxlint.mjs",
+    "camt053-lint": "./bin/camt053-lint.mjs"
   },
   "main": "./src/index.mjs",
   "exports": {
     ".": "./src/index.mjs",
     "./kosit": "./src/kosit/engine.mjs",
-    "./qbo": "./src/qbo/engine.mjs"
+    "./qbo": "./src/qbo/engine.mjs",
+    "./camt": "./src/camt/engine.mjs"
   },
   "files": [
     "action.yml",
@@ -57,6 +63,7 @@
     "test": "node --test test/*.test.mjs",
     "bench": "node scripts/benchmark.mjs",
     "fixtures": "node scripts/generate-fixtures.mjs",
-    "lint:self": "node bin/kosit-zugferd-lint.mjs test/fixtures/valid-xrechnung-302.xml test/fixtures/valid-datev-extf.csv && node bin/qbo-ofxlint.mjs test/fixtures/valid-chase.qbo test/fixtures/valid-bank.csv"
+    "verify:kosit": "node scripts/verify-against-kosit.mjs",
+    "lint:self": "node bin/kosit-zugferd-lint.mjs test/fixtures/valid-xrechnung-302.xml test/fixtures/valid-xrechnung-302-ubl.xml test/fixtures/valid-peppol-be-ubl.xml test/fixtures/valid-datev-extf.csv test/fixtures/valid-zugferd-hybrid.pdf && node bin/qbo-ofxlint.mjs test/fixtures/valid-chase.qbo test/fixtures/valid-bank.csv && node bin/camt053-lint.mjs test/fixtures/valid-camt053-v08.xml"
   }
 }

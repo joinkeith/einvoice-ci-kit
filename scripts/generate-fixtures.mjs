@@ -12,6 +12,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { buildKositCompliantUblXml } from './verify-against-kosit.mjs';
 
 const FIX_DIR = path.resolve(new URL('../test/fixtures', import.meta.url).pathname);
 fs.mkdirSync(FIX_DIR, { recursive: true });
@@ -416,6 +417,103 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     '',
   ].join('\n');
   fs.writeFileSync(path.join(FIX_DIR, 'valid-bank.csv'), validBankCsv, 'utf8');
+
+  // 11. Valid XRechnung 3.0.2 UBL 2.1 Invoice & CreditNote + Belgium Peppol BIS 3.0 UBL
+  fs.writeFileSync(
+    path.join(FIX_DIR, 'valid-xrechnung-302-ubl.xml'),
+    buildKositCompliantUblXml({ documentType: 'Invoice' }),
+    'utf8'
+  );
+  fs.writeFileSync(
+    path.join(FIX_DIR, 'valid-peppol-be-ubl.xml'),
+    buildKositCompliantUblXml({
+      customizationId: 'urn:cen.eu:en16931:2017#compliant#urn:fdc:peppol.eu:2017:poacc:billing:3.0',
+      profileId: 'urn:fdc:peppol.eu:2017:poacc:billing:01:1.0',
+      id: 'BE-2026-00088',
+      buyerRef: 'PO-BRU-2026-01',
+      sellerEndpointScheme: '0208',
+      sellerEndpoint: '0123456789',
+      buyerEndpointScheme: '9925',
+      buyerEndpoint: 'BE0876543210',
+      sellerVat: 'BE0123456789',
+      sellerCountry: 'BE',
+      buyerCountry: 'BE',
+      iban: 'BE68539007547034',
+      lineTotal: '2000.00',
+      taxExcl: '2000.00',
+      taxAmount: '420.00',
+      taxIncl: '2420.00',
+      payable: '2420.00',
+      vatRate: '21.00',
+      includeContact: false,
+    }).replace('<cbc:PriceAmount currencyID="EUR">500.00</cbc:PriceAmount>', '<cbc:PriceAmount currencyID="EUR">1000.00</cbc:PriceAmount>'),
+    'utf8'
+  );
+
+  // 12. Valid ISO 20022 camt.053.001.08 Bank Statement XML
+  const validCamt053 = `<?xml version="1.0" encoding="UTF-8"?>
+<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.08">
+  <BkToCstmrStmt>
+    <GrpHdr>
+      <MsgId>MSG-2026-12-26-001</MsgId>
+      <CreDtTm>2026-12-26T18:00:00Z</CreDtTm>
+    </GrpHdr>
+    <Stmt>
+      <Id>STMT-2026-12</Id>
+      <CreDtTm>2026-12-26T18:00:00Z</CreDtTm>
+      <Acct>
+        <Id>
+          <IBAN>DE89370400440532013000</IBAN>
+        </Id>
+        <Ccy>EUR</Ccy>
+      </Acct>
+      <Bal>
+        <Tp><CdOrPrtry><Cd>OPBD</Cd></CdOrPrtry></Tp>
+        <Amt Ccy="EUR">1000.00</Amt>
+        <CdtDbtInd>CRDT</CdtDbtInd>
+        <Dt><Dt>2026-12-01</Dt></Dt>
+      </Bal>
+      <Bal>
+        <Tp><CdOrPrtry><Cd>CLBD</Cd></CdOrPrtry></Tp>
+        <Amt Ccy="EUR">2254.50</Amt>
+        <CdtDbtInd>CRDT</CdtDbtInd>
+        <Dt><Dt>2026-12-26</Dt></Dt>
+      </Bal>
+      <Ntry>
+        <NtryRef>REF-001</NtryRef>
+        <Amt Ccy="EUR">1500.00</Amt>
+        <CdtDbtInd>CRDT</CdtDbtInd>
+        <Sts><Cd>BOOK</Cd></Sts>
+        <BookgDt><Dt>2026-12-05</Dt></BookgDt>
+        <ValDt><Dt>2026-12-05</Dt></ValDt>
+        <AcctSvcrRef>BANK-20261205-001</AcctSvcrRef>
+        <NtryDtls>
+          <TxDtls>
+            <RltdPties><Dbtr><Pty><Nm>Rheinwerk Industrie AG</Nm></Pty></Dbtr></RltdPties>
+            <RmtInf><Ustrd>Invoice RE-2026-00101</Ustrd></RmtInf>
+          </TxDtls>
+        </NtryDtls>
+      </Ntry>
+      <Ntry>
+        <NtryRef>REF-002</NtryRef>
+        <Amt Ccy="EUR">245.50</Amt>
+        <CdtDbtInd>DBIT</CdtDbtInd>
+        <Sts><Cd>BOOK</Cd></Sts>
+        <BookgDt><Dt>2026-12-10</Dt></BookgDt>
+        <ValDt><Dt>2026-12-10</Dt></ValDt>
+        <AcctSvcrRef>BANK-20261210-002</AcctSvcrRef>
+        <NtryDtls>
+          <TxDtls>
+            <RltdPties><Cdtr><Pty><Nm>Cloud Hosting GmbH</Nm></Pty></Cdtr></RltdPties>
+            <RmtInf><Ustrd>Monthly Infrastructure</Ustrd></RmtInf>
+          </TxDtls>
+        </NtryDtls>
+      </Ntry>
+    </Stmt>
+  </BkToCstmrStmt>
+</Document>
+`;
+  fs.writeFileSync(path.join(FIX_DIR, 'valid-camt053-v08.xml'), validCamt053, 'utf8');
 
   console.log(`Generated fixtures in ${FIX_DIR}`);
 }

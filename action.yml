@@ -1,5 +1,5 @@
-name: 'KoSIT ZUGFeRD & DATEV E-Invoice Lint'
-description: 'Zero-dependency CI linter for XRechnung 3.0.2, ZUGFeRD 2.3 CII XML, DATEV EXTF v700/v13, and Visual PDF vs Hidden XML anti-tampering.'
+name: 'KoSIT ZUGFeRD, Peppol UBL & DATEV E-Invoice Lint'
+description: 'Zero-dependency CI linter for XRechnung 3.0.2 (CII & UBL 2.1), Peppol BIS Billing 3.0, ZUGFeRD 2.3, DATEV EXTF v700/v13, and PDF/XML anti-tampering.'
 author: 'JoinKeith'
 
 branding:
@@ -12,7 +12,7 @@ inputs:
     required: true
     default: '.'
   mode:
-    description: 'Force detector mode: auto | cii | datev | pdf.'
+    description: 'Force detector mode: auto | cii | ubl | datev | pdf.'
     required: false
     default: 'auto'
   format:
@@ -28,7 +28,11 @@ inputs:
     required: false
     default: ''
   strict-german:
-    description: 'Enforce XRechnung BR-DE-* rules on generic ZUGFeRD/EN 16931 XML files.'
+    description: 'Enforce XRechnung BR-DE-* rules on generic ZUGFeRD/EN 16931/UBL XML files.'
+    required: false
+    default: 'false'
+  strict-peppol:
+    description: 'Enforce Peppol BIS Billing 3.0 rules on generic UBL 2.1 XML files.'
     required: false
     default: 'false'
   xml:

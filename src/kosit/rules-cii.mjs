@@ -225,18 +225,18 @@ export function lintCiiXml(xmlText, opts = {}) {
   const typeCode = textOf(typeCodeNode);
   if (!typeCode) {
     add('error', 'BT-3', 'Missing Invoice Type Code', 'Invoice type code (ExchangedDocument/TypeCode, BT-3) is required.', doc.line, 1, 'Use 380 (Commercial Invoice) or 381 (Credit Note).');
+  } else if (!ALLOWED_EN16931_TYPE_CODES.has(typeCode)) {
+    add('error', 'BT-3', 'Invalid UNCL1001 Type Code', `TypeCode "${typeCode}" is not a valid EN 16931 UNCL1001 code.`, typeCodeNode.line, typeCodeNode.column);
   } else if (enforceGerman && !ALLOWED_XRECHNUNG_TYPE_CODES.has(typeCode)) {
     add(
-      'error',
+      'warning',
       'BR-DE-17',
-      'Invalid XRechnung Invoice Type Code',
-      `TypeCode "${typeCode}" is not permitted by XRechnung BR-DE-17 (allowed: 326, 380, 381, 384, 389, 875, 876, 877).`,
+      'Non-recommended XRechnung Invoice Type Code',
+      `TypeCode "${typeCode}" is outside XRechnung BR-DE-17 recommended subset (326, 380, 381, 384, 389, 875, 876, 877; official KoSIT flag=warning).`,
       typeCodeNode.line,
       typeCodeNode.column,
       'Use 380 for standard invoices or 381 for credit notes.'
     );
-  } else if (!ALLOWED_EN16931_TYPE_CODES.has(typeCode)) {
-    add('error', 'BT-3', 'Invalid UNCL1001 Type Code', `TypeCode "${typeCode}" is not a valid EN 16931 UNCL1001 code.`, typeCodeNode.line, typeCodeNode.column);
   }
 
   const issueDateNode = path(doc, ['IssueDateTime', 'DateTimeString']);

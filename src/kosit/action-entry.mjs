@@ -43,6 +43,7 @@ export function runAction() {
   const sarifOutput = getInput('sarif-output', 'kosit-zugferd-lint.sarif');
   const markdownOutput = getInput('markdown-output', '');
   const strictGerman = getInput('strict-german', 'false').toLowerCase() === 'true';
+  const strictPeppol = getInput('strict-peppol', 'false').toLowerCase() === 'true';
   const failOnError = getInput('fail-on-error', 'true').toLowerCase() !== 'false';
   const noPromo = getInput('no-promo', 'false').toLowerCase() === 'true';
   const externalXml = getInput('xml', '');
@@ -64,6 +65,7 @@ export function runAction() {
   const results = lintKositFiles(files, {
     mode,
     strictGerman,
+    strictPeppol,
     externalXmlPath: externalXml || undefined,
   });
 

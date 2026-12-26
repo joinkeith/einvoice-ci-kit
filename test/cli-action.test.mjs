@@ -165,11 +165,19 @@ describe('kosit-zugferd-lint CLI & GitHub Action E2E', () => {
   it('11. exports unified programmatic API from src/index.mjs cleanly', async () => {
     const api = await import('../src/index.mjs');
     assert.equal(typeof api.lintKositFile, 'function');
+    assert.equal(typeof api.lintUblXml, 'function');
     assert.equal(typeof api.lintQboFile, 'function');
+    assert.equal(typeof api.lintCamt053File, 'function');
+    assert.equal(typeof api.formatCamt053SummaryCsv, 'function');
     assert.equal(typeof api.formatSarif, 'function');
     const xr = api.lintKositFile(path.join(FIXTURES, 'valid-xrechnung-302.xml'));
     assert.equal(xr.findings.length, 0);
+    const ubl = api.lintKositFile(path.join(FIXTURES, 'valid-peppol-be-ubl.xml'));
+    assert.equal(ubl.findings.length, 0);
     const qbo = api.lintQboFile(path.join(FIXTURES, 'valid-chase.qbo'), { fixPreview: true });
     assert.equal(qbo.findings.length, 0);
+    const camt = api.lintCamt053File(path.join(FIXTURES, 'valid-camt053-v08.xml'));
+    assert.equal(camt.findings.length, 0);
+    assert.ok(api.formatCamt053SummaryCsv([camt]).includes('DE89370400440532013000'));
   });
 });
