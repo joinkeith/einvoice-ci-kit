@@ -1,0 +1,62 @@
+{
+  "name": "einvoice-ci-kit",
+  "version": "1.0.0",
+  "description": "Zero-dependency CI linter & GitHub Action for XRechnung 3.0.2, ZUGFeRD 2.3, DATEV EXTF v700/v13, PDF/XML anti-tampering, and QuickBooks QBO/OFX/CSV.",
+  "type": "module",
+  "license": "MIT",
+  "author": "JoinKeith <support@joinkeith.com>",
+  "homepage": "https://einvoice.joinkeith.com/",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/joinkeith/einvoice-ci-kit.git"
+  },
+  "bugs": {
+    "url": "https://github.com/joinkeith/einvoice-ci-kit/issues"
+  },
+  "keywords": [
+    "xrechnung",
+    "zugferd",
+    "factur-x",
+    "en16931",
+    "kosit",
+    "datev",
+    "extf",
+    "buchungsstapel",
+    "einvoice",
+    "pdf-a3",
+    "qbo",
+    "ofx",
+    "ol-222",
+    "quickbooks",
+    "sarif",
+    "github-action",
+    "linter"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "bin": {
+    "kosit-zugferd-lint": "./bin/kosit-zugferd-lint.mjs",
+    "qbo-ofxlint": "./bin/qbo-ofxlint.mjs"
+  },
+  "main": "./src/index.mjs",
+  "exports": {
+    ".": "./src/index.mjs",
+    "./kosit": "./src/kosit/engine.mjs",
+    "./qbo": "./src/qbo/engine.mjs"
+  },
+  "files": [
+    "action.yml",
+    "bin/",
+    "src/",
+    "docs/",
+    "LICENSE",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "bench": "node scripts/benchmark.mjs",
+    "fixtures": "node scripts/generate-fixtures.mjs",
+    "lint:self": "node bin/kosit-zugferd-lint.mjs test/fixtures/valid-xrechnung-302.xml test/fixtures/valid-datev-extf.csv && node bin/qbo-ofxlint.mjs test/fixtures/valid-chase.qbo test/fixtures/valid-bank.csv"
+  }
+}

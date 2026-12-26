@@ -1,0 +1,134 @@
+#!/usr/bin/env node
+/**
+ * kosit-zugferd-lint CLI
+ * Offline/CI linter for XRechnung 3.0.2, ZUGFeRD 2.3 CII XML, DATEV EXTF v700/v13,
+ * and Visual PDF vs Hidden XML IBAN/Total anti-tampering.
+ */
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { parseCliArgs, collectTargetFiles, getPackageVersion } from '../src/shared/cli-utils.mjs';
+import {
+  formatJson,
+  formatMarkdown,
+  formatSarif,
+  formatText,
+  summarizeResults,
+} from '../src/shared/formatters.mjs';
+import { KOSIT_ALLOWED_EXTENSIONS, lintKositFiles } from '../src/kosit/engine.mjs';
+
+const HELP = `kosit-zugferd-lint — Zero-dependency CI linter for XRechnung 3.0.2, ZUGFeRD 2.3, DATEV EXTF v700/v13 & PDF/XML anti-tampering
+
+Usage:
+  kosit-zugferd-lint [options] <file-or-dir...>
+
+Options:
+  -f, --format <fmt>   Output format: text | json | sarif | markdown (default: text)
+  -o, --output <file>  Write formatted report to a file instead of stdout
+  --mode <mode>        Force detector: auto | cii | datev | pdf (default: auto)
+  --strict-german      Enforce XRechnung BR-DE-* rules even on generic ZUGFeRD/EN16931 XML
+  --xml <path>         External CII XML path to cross-check against a detached PDF
+  --skip-embedded-cii  On PDF files, run only Visual-vs-XML anti-tampering (skip CII rules)
+  --fail-on-warning    Exit with code 1 if warnings are reported
+  --no-promo           Suppress non-intrusive resource links in summary output
+  -v, --version        Print version
+  -h, --help           Show this help message
+
+Exit Codes:
+  0  All files passed (0 errors)
+  1  Validation or anti-tampering errors detected
+  2  CLI usage or file I/O error
+
+Examples:
+  kosit-zugferd-lint invoice.xml datev-extf.csv invoice.pdf
+  kosit-zugferd-lint --format sarif -o results.sarif ./invoices/
+  kosit-zugferd-lint --format markdown --strict-german ./fixtures/
+`;
+
+const VALUE_FLAGS = new Set(['format', 'output', 'mode', 'xml']);
+const VALID_FORMATS = new Set(['text', 'json', 'sarif', 'markdown']);
+
+export function main(argv = process.argv.slice(2)) {
+  let parsed;
+  try {
+    parsed = parseCliArgs(argv, VALUE_FLAGS);
+  } catch (err) {
+    console.error(`Error: ${err.message}\nRun "kosit-zugferd-lint --help" for usage.`);
+    return 2;
+  }
+
+  const { flags, positionals } = parsed;
+  const version = getPackageVersion();
+
+  if (flags.help) {
+    process.stdout.write(HELP);
+    return 0;
+  }
+  if (flags.version) {
+    process.stdout.write(`kosit-zugferd-lint v${version}\n`);
+    return 0;
+  }
+
+  const format = String(flags.format || 'text').toLowerCase();
+  if (!VALID_FORMATS.has(format)) {
+    console.error(`Error: Invalid --format "${format}". Expected one of: text, json, sarif, markdown.`);
+    return 2;
+  }
+
+  if (positionals.length === 0) {
+    console.error('Error: At least one file or directory path is required.\nRun "kosit-zugferd-lint --help" for usage.');
+    return 2;
+  }
+
+  if (flags.xml && !fs.existsSync(flags.xml)) {
+    console.error(`Error: External XML file not found: ${flags.xml}`);
+    return 2;
+  }
+
+  const { files, missing } = collectTargetFiles(positionals, KOSIT_ALLOWED_EXTENSIONS);
+  if (missing.length > 0) {
+    console.error(`Error: Path(s) not found: ${missing.join(', ')}`);
+    return 2;
+  }
+  if (files.length === 0) {
+    console.error('Error: No supported files (.xml, .csv, .extf, .pdf) found in the specified path(s).');
+    return 2;
+  }
+
+  const results = lintKositFiles(files, {
+    mode: flags.mode || 'auto',
+    strictGerman: Boolean(flags['strict-german']),
+    externalXmlPath: flags.xml,
+    skipEmbeddedCii: Boolean(flags['skip-embedded-cii']),
+  });
+
+  const fmtOpts = {
+    toolName: 'kosit-zugferd-lint',
+    version,
+    informationUri: 'https://einvoice.joinkeith.com/',
+    promoKey: 'kosit',
+    noPromo: Boolean(flags['no-promo']),
+  };
+
+  let out;
+  if (format === 'json') out = formatJson(results, fmtOpts);
+  else if (format === 'sarif') out = formatSarif(results, fmtOpts);
+  else if (format === 'markdown') out = formatMarkdown(results, fmtOpts);
+  else out = formatText(results, fmtOpts);
+
+  if (flags.output) {
+    fs.mkdirSync(path.dirname(path.resolve(flags.output)), { recursive: true });
+    fs.writeFileSync(flags.output, out, 'utf8');
+  } else {
+    process.stdout.write(out);
+  }
+
+  const summary = summarizeResults(results);
+  if (summary.errors > 0) return 1;
+  if (flags['fail-on-warning'] && summary.warnings > 0) return 1;
+  return 0;
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  process.exitCode = main();
+}

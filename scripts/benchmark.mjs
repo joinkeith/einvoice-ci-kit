@@ -1,0 +1,101 @@
+#!/usr/bin/env node
+/**
+ * Reproducible local benchmark harness for einvoice-ci-kit.
+ * Measures real throughput and p50/p95 latency across:
+ * 1. XRechnung 3.0.2 CII XML linting
+ * 2. DATEV EXTF v700/v13 (1,000-row batch) linting
+ * 3. Visual PDF vs Hidden XML FlateDecode anti-tampering
+ * 4. QuickBooks QBO/OFX (1,000-transaction statement) linting
+ */
+
+import { performance } from 'node:perf_hooks';
+import { lintCiiXml } from '../src/kosit/rules-cii.mjs';
+import { lintDatevExtf } from '../src/kosit/rules-datev.mjs';
+import { lintPdfTamper } from '../src/kosit/rules-pdf-tamper.mjs';
+import {
+  buildValidXRechnungXml,
+  buildDatevRow,
+  encodeWin1252,
+  buildSyntheticHybridPdf,
+} from './generate-fixtures.mjs';
+
+function bench(name, iterations, fn) {
+  // Warmup
+  for (let i = 0; i < Math.min(20, Math.max(5, Math.floor(iterations / 10))); i++) fn();
+
+  const samples = [];
+  const t0 = performance.now();
+  for (let i = 0; i < iterations; i++) {
+    const s = performance.now();
+    fn();
+    samples.push(performance.now() - s);
+  }
+  const totalMs = performance.now() - t0;
+  samples.sort((a, b) => a - b);
+  const p50 = samples[Math.floor(samples.length * 0.5)];
+  const p95 = samples[Math.floor(samples.length * 0.95)];
+  const opsPerSec = (iterations / totalMs) * 1000;
+  return { name, iterations, totalMs, p50, p95, opsPerSec };
+}
+
+async function run() {
+  const xml = buildValidXRechnungXml();
+
+  // 1,000-row DATEV EXTF batch (~180 KB)
+  const datevHeader =
+    '"EXTF";700;21;"Buchungsstapel";13;20261226220000000;;"RE";"";"";29098;55003;20260101;4;20261201;20261231;"Benchmark 1000 Rows";"";1;0;0;"EUR";;"";;;"03";;;"";""';
+  const datevTitles =
+    'Umsatz (ohne Soll/Haben-Kz);Soll/Haben-Kennzeichen;WKZ Umsatz;Kurs;Basis-Umsatz;WKZ Basis-Umsatz;Konto;Gegenkonto (ohne BU-Schlüssel);BU-Schlüssel;Belegdatum;Belegfeld 1;Belegfeld 2;Skonto;Buchungstext';
+  const rows1k = Array.from({ length: 1000 }, (_, i) =>
+    buildDatevRow({
+      umsatz: `${100 + (i % 900)},50`,
+      belegfeld1: `"INV-2026-${String(i + 1).padStart(5, '0')}"`,
+      buchungstext: `"Order #${i + 1} München GmbH"`,
+    })
+  );
+  const datev1kBuf = encodeWin1252([datevHeader, datevTitles, ...rows1k].join('\r\n') + '\r\n');
+
+  const pdfBuf = buildSyntheticHybridPdf({
+    visibleLines: [
+      'Nordlicht Software GmbH',
+      'Rechnungsnummer: INV-2026-0042',
+      'Gesamtbetrag: 1.190,00 EUR',
+      'IBAN: DE89 3704 0044 0532 0130 00',
+    ],
+    embeddedXml: xml,
+    compress: true,
+  });
+
+  const results = [
+    bench('XRechnung 3.0.2 CII XML (single invoice)', 500, () => lintCiiXml(xml)),
+    bench('DATEV EXTF v700/v13 (1,000 booking rows, Win-1252)', 40, () => lintDatevExtf(datev1kBuf)),
+    bench('ZUGFeRD Hybrid PDF/A-3 Anti-Tamper (FlateDecode)', 300, () => lintPdfTamper(pdfBuf)),
+  ];
+
+  // Dynamically include QBO benchmark if src/qbo/rules-qbo.mjs exists
+  try {
+    const { lintQboBuffer } = await import('../src/qbo/rules-qbo.mjs');
+    const trns = Array.from({ length: 500 }, (_, i) =>
+      `<STMTTRN><TRNTYPE>DEBIT</TRNTYPE><DTPOSTED>20261210</DTPOSTED><TRNAMT>-12.50</TRNAMT><FITID>20261210${String(i).padStart(4, '0')}</FITID><NAME>VENDOR ${i}</NAME><MEMO>Monthly SaaS</MEMO></STMTTRN>`
+    ).join('\r\n');
+    const qbo500 = Buffer.from(
+      `OFXHEADER:100\r\nDATA:OFXSGML\r\nVERSION:102\r\nSECURITY:NONE\r\nENCODING:USASCII\r\nCHARSET:1252\r\nCOMPRESSION:NONE\r\nOLDFILEUID:NONE\r\nNEWFILEUID:NONE\r\n\r\n<OFX><SIGNONMSGSRSV1><SONRS><STATUS><CODE>0</CODE><SEVERITY>INFO</SEVERITY></STATUS><DTSERVER>20261226</DTSERVER><LANGUAGE>ENG</LANGUAGE><INTU.BID>2430</INTU.BID></SONRS></SIGNONMSGSRSV1><BANKMSGSRSV1><STMTTRNRS><TRNUID>1</TRNUID><STATUS><CODE>0</CODE><SEVERITY>INFO</SEVERITY></STATUS><STMTRS><CURDEF>USD</CURDEF><BANKACCTFROM><BANKID>021000021</BANKID><ACCTID>12345</ACCTID><ACCTTYPE>CHECKING</ACCTTYPE></BANKACCTFROM><BANKTRANLIST><DTSTART>20261201</DTSTART><DTEND>20261231</DTEND>${trns}</BANKTRANLIST><LEDGERBAL><BALAMT>3750.00</BALAMT><DTASOF>20261231</DTASOF></LEDGERBAL></STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>\r\n`,
+      'utf8'
+    );
+    results.push(bench('QuickBooks QBO/OFX (500 transactions)', 60, () => lintQboBuffer(qbo500, { opening: '10000.00' })));
+  } catch {
+    // qbo module not yet built
+  }
+
+  console.log(`Node ${process.version} | ${process.platform}/${process.arch} | Zero external dependencies`);
+  console.log('');
+  console.log('| Benchmark | Iterations | p50 (ms) | p95 (ms) | Throughput (ops/s) |');
+  console.log('| --- | ---: | ---: | ---: | ---: |');
+  for (const r of results) {
+    console.log(
+      `| ${r.name} | ${r.iterations} | ${r.p50.toFixed(3)} | ${r.p95.toFixed(3)} | ${r.opsPerSec.toFixed(1)} |`
+    );
+  }
+}
+
+run();

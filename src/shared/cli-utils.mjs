@@ -1,0 +1,124 @@
+/**
+ * Shared CLI utilities: flag parsing, recursive directory file collection, and safe I/O.
+ */
+
+import fs from 'node:fs';
+import path from 'node:path';
+
+/**
+ * Parse CLI argv into { flags, positionals }.
+ * Supports --key=value, --key value, and boolean flags.
+ * @param {string[]} argv
+ * @param {Set<string>} valueFlags
+ */
+export function parseCliArgs(argv, valueFlags = new Set()) {
+  const flags = {};
+  const positionals = [];
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === '--') {
+      positionals.push(...argv.slice(i + 1));
+      break;
+    }
+    if (arg.startsWith('--')) {
+      const eq = arg.indexOf('=');
+      if (eq !== -1) {
+        const key = arg.slice(2, eq);
+        flags[key] = arg.slice(eq + 1);
+      } else {
+        const key = arg.slice(2);
+        if (valueFlags.has(key)) {
+          if (i + 1 >= argv.length) {
+            throw new Error(`Missing value for --${key}`);
+          }
+          flags[key] = argv[++i];
+        } else {
+          flags[key] = true;
+        }
+      }
+    } else if (arg.startsWith('-') && arg.length === 2) {
+      const short = arg.slice(1);
+      if (short === 'h') flags.help = true;
+      else if (short === 'v') flags.version = true;
+      else if (short === 'f') {
+        if (i + 1 >= argv.length) throw new Error('Missing value for -f');
+        flags.format = argv[++i];
+      } else if (short === 'o') {
+        if (i + 1 >= argv.length) throw new Error('Missing value for -o');
+        flags.output = argv[++i];
+      } else {
+        throw new Error(`Unknown short flag: ${arg}`);
+      }
+    } else {
+      positionals.push(arg);
+    }
+  }
+
+  return { flags, positionals };
+}
+
+/**
+ * Expand input paths (files or directories) into a sorted, deduplicated list of files matching allowed extensions.
+ * @param {string[]} inputs
+ * @param {Set<string>} allowedExts lowercase extensions with dot, e.g. '.xml'
+ * @returns {{ files: string[], missing: string[] }}
+ */
+export function collectTargetFiles(inputs, allowedExts) {
+  const files = [];
+  const missing = [];
+  const seen = new Set();
+
+  const walk = (target) => {
+    if (!fs.existsSync(target)) {
+      missing.push(target);
+      return;
+    }
+    const stat = fs.statSync(target);
+    if (stat.isFile()) {
+      const abs = path.resolve(target);
+      if (!seen.has(abs)) {
+        seen.add(abs);
+        files.push(target);
+      }
+      return;
+    }
+    if (stat.isDirectory()) {
+      const entries = fs.readdirSync(target, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+      for (const entry of entries) {
+        if (entry.name.startsWith('.') || entry.name === 'node_modules') continue;
+        const full = path.join(target, entry.name);
+        if (entry.isDirectory()) {
+          walk(full);
+        } else if (entry.isFile()) {
+          const ext = path.extname(entry.name).toLowerCase();
+          if (allowedExts.has(ext)) {
+            const abs = path.resolve(full);
+            if (!seen.has(abs)) {
+              seen.add(abs);
+              files.push(full);
+            }
+          }
+        }
+      }
+    }
+  };
+
+  for (const input of inputs) {
+    walk(input);
+  }
+  return { files, missing };
+}
+
+/**
+ * Read package version from package.json safely.
+ */
+export function getPackageVersion() {
+  try {
+    const pkgPath = new URL('../../package.json', import.meta.url);
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+    return pkg.version || '1.0.0';
+  } catch {
+    return '1.0.0';
+  }
+}

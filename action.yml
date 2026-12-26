@@ -1,0 +1,63 @@
+name: 'KoSIT ZUGFeRD & DATEV E-Invoice Lint'
+description: 'Zero-dependency CI linter for XRechnung 3.0.2, ZUGFeRD 2.3 CII XML, DATEV EXTF v700/v13, and Visual PDF vs Hidden XML anti-tampering.'
+author: 'JoinKeith'
+
+branding:
+  icon: 'shield'
+  color: 'blue'
+
+inputs:
+  paths:
+    description: 'Comma- or newline-separated file/directory paths to lint (.xml, .csv, .extf, .pdf).'
+    required: true
+    default: '.'
+  mode:
+    description: 'Force detector mode: auto | cii | datev | pdf.'
+    required: false
+    default: 'auto'
+  format:
+    description: 'Stdout format: markdown | text | json | sarif.'
+    required: false
+    default: 'markdown'
+  sarif-output:
+    description: 'File path to write SARIF 2.1.0 report for GitHub Code Scanning.'
+    required: false
+    default: 'kosit-zugferd-lint.sarif'
+  markdown-output:
+    description: 'Optional file path to write Markdown report for PR comments.'
+    required: false
+    default: ''
+  strict-german:
+    description: 'Enforce XRechnung BR-DE-* rules on generic ZUGFeRD/EN 16931 XML files.'
+    required: false
+    default: 'false'
+  xml:
+    description: 'Optional external CII XML path to cross-check against a detached PDF.'
+    required: false
+    default: ''
+  fail-on-error:
+    description: 'Fail the workflow step if any validation or anti-tampering error is detected.'
+    required: false
+    default: 'true'
+  no-promo:
+    description: 'Suppress non-intrusive resource links in summary output.'
+    required: false
+    default: 'false'
+
+outputs:
+  passed:
+    description: '"true" if zero errors were detected, otherwise "false".'
+  files-scanned:
+    description: 'Total number of files scanned.'
+  errors-count:
+    description: 'Total number of error findings.'
+  warnings-count:
+    description: 'Total number of warning findings.'
+  sarif-file:
+    description: 'Path to the generated SARIF 2.1.0 report.'
+  markdown-summary:
+    description: 'Generated Markdown report suitable for PR comments.'
+
+runs:
+  using: 'node20'
+  main: 'src/kosit/action-entry.mjs'

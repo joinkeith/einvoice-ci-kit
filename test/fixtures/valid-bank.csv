@@ -1,0 +1,4 @@
+Date,Description,Amount,Balance
+2026-12-01,Opening Transfer,1000.00,1000.00
+2026-12-05,Stripe Payout,1500.00,2500.00
+2026-12-10,Cloud Hosting,-245.50,2254.50

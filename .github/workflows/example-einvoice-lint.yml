@@ -1,0 +1,50 @@
+name: E-Invoice & DATEV Compliance Gate
+
+on:
+  pull_request:
+    paths:
+      - 'invoices/**'
+      - 'exports/**'
+
+permissions:
+  contents: read
+  security-events: write
+  pull-requests: write
+
+jobs:
+  einvoice-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run kosit-zugferd-lint
+        id: lint
+        uses: joinkeith/einvoice-ci-kit@v1
+        with:
+          paths: |
+            invoices/
+            exports/datev/
+          strict-german: 'true'
+          sarif-output: 'kosit-zugferd-lint.sarif'
+          markdown-output: 'kosit-report.md'
+          fail-on-error: 'true'
+
+      - name: Upload SARIF to GitHub Code Scanning
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: ${{ steps.lint.outputs.sarif-file }}
+
+      - name: Post PR Compliance Summary
+        if: always() && github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('node:fs');
+            const body = fs.readFileSync('kosit-report.md', 'utf8');
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body,
+            });

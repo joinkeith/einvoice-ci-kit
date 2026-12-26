@@ -1,0 +1,175 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync, spawnSync } from 'node:child_process';
+
+const ROOT = path.resolve(new URL('..', import.meta.url).pathname);
+const KOSIT_BIN = path.join(ROOT, 'bin/kosit-zugferd-lint.mjs');
+const ACTION_ENTRY = path.join(ROOT, 'src/kosit/action-entry.mjs');
+const FIXTURES = path.join(ROOT, 'test/fixtures');
+
+function runCli(bin, args, env = {}) {
+  return spawnSync(process.execPath, [bin, ...args], {
+    cwd: ROOT,
+    env: { ...process.env, ...env },
+    encoding: 'utf8',
+  });
+}
+
+describe('kosit-zugferd-lint CLI & GitHub Action E2E', () => {
+  it('01. exits 0 on valid XRechnung XML, DATEV EXTF, and Hybrid ZUGFeRD PDF', () => {
+    const res = runCli(KOSIT_BIN, [
+      path.join(FIXTURES, 'valid-xrechnung-302.xml'),
+      path.join(FIXTURES, 'valid-datev-extf.csv'),
+      path.join(FIXTURES, 'valid-zugferd-hybrid.pdf'),
+    ]);
+    assert.equal(res.status, 0, res.stdout + res.stderr);
+    assert.ok(res.stdout.includes('3 passed | 0 failed'));
+    assert.ok(res.stdout.includes('https://einvoice.joinkeith.com/'));
+    assert.ok(res.stdout.includes('https://einvoice.joinkeith.com/woocommerce/'));
+  });
+
+  it('02. respects --no-promo to suppress resource footer links', () => {
+    const res = runCli(KOSIT_BIN, ['--no-promo', path.join(FIXTURES, 'valid-xrechnung-302.xml')]);
+    assert.equal(res.status, 0);
+    assert.ok(!res.stdout.includes('einvoice.joinkeith.com'));
+  });
+
+  it('03. exits 1 and emits structured JSON on tampered IBAN PDF + corrupt DATEV', () => {
+    const res = runCli(KOSIT_BIN, [
+      '--format', 'json',
+      path.join(FIXTURES, 'tampered-iban-zugferd.pdf'),
+      path.join(FIXTURES, 'invalid-datev-corrupt.csv'),
+    ]);
+    assert.equal(res.status, 1);
+    const data = JSON.parse(res.stdout);
+    assert.equal(data.tool, 'kosit-zugferd-lint');
+    assert.equal(data.summary.passed, false);
+    assert.equal(data.summary.filesFailed, 2);
+    assert.ok(data.results[0].findings.some((f) => f.ruleId === 'PDF-TAMPER-001'));
+    assert.ok(data.results[0].findings.some((f) => f.ruleId === 'PDF-TAMPER-002'));
+    assert.ok(data.results[1].findings.some((f) => f.ruleId === 'DATEV-ENC-001'));
+    assert.equal(data.resources.browserValidator, 'https://einvoice.joinkeith.com/');
+    assert.equal(data.resources.woocommercePlugin, 'https://einvoice.joinkeith.com/woocommerce/');
+  });
+
+  it('04. emits valid SARIF 2.1.0 output with rules and physicalLocations', () => {
+    const res = runCli(KOSIT_BIN, [
+      '--format', 'sarif',
+      path.join(FIXTURES, 'invalid-xrechnung-malformed.xml'),
+      path.join(FIXTURES, 'tampered-iban-zugferd.pdf'),
+    ]);
+    assert.equal(res.status, 1);
+    const sarif = JSON.parse(res.stdout);
+    assert.equal(sarif.version, '2.1.0');
+    assert.ok(sarif.$schema.includes('sarif-2.1.0'));
+    assert.equal(sarif.runs.length, 1);
+    assert.equal(sarif.runs[0].tool.driver.name, 'kosit-zugferd-lint');
+    assert.ok(sarif.runs[0].tool.driver.rules.length >= 2);
+    assert.ok(sarif.runs[0].results.length >= 2);
+    assert.ok(sarif.runs[0].results[0].locations[0].physicalLocation.region.startLine >= 1);
+  });
+
+  it('05. emits GitHub PR-ready Markdown report with tables and soft CTA footer', () => {
+    const res = runCli(KOSIT_BIN, [
+      '--format', 'markdown',
+      path.join(FIXTURES, 'tampered-iban-zugferd.pdf'),
+    ]);
+    assert.equal(res.status, 1);
+    assert.ok(res.stdout.includes('## kosit-zugferd-lint (FAIL)'));
+    assert.ok(res.stdout.includes('| Severity | Rule | Line | Message | Recommended Fix |'));
+    assert.ok(res.stdout.includes('`PDF-TAMPER-001`'));
+    assert.ok(res.stdout.includes('https://einvoice.joinkeith.com/woocommerce/'));
+  });
+
+  it('06. exits 2 on missing path or invalid --format', () => {
+    const r1 = runCli(KOSIT_BIN, ['/nonexistent/invoice.xml']);
+    assert.equal(r1.status, 2);
+    const r2 = runCli(KOSIT_BIN, ['--format', 'yaml', path.join(FIXTURES, 'valid-xrechnung-302.xml')]);
+    assert.equal(r2.status, 2);
+  });
+
+  it('07. executes GitHub Action entry end-to-end: writes SARIF, Markdown, GITHUB_OUTPUT & GITHUB_STEP_SUMMARY', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'einvoice-action-test-'));
+    try {
+      const ghOut = path.join(tmpDir, 'github_output.txt');
+      const ghSummary = path.join(tmpDir, 'github_summary.md');
+      const sarifFile = path.join(tmpDir, 'report.sarif');
+      const mdFile = path.join(tmpDir, 'pr-comment.md');
+      fs.writeFileSync(ghOut, '', 'utf8');
+      fs.writeFileSync(ghSummary, '', 'utf8');
+
+      const res = runCli(ACTION_ENTRY, [], {
+        INPUT_PATHS: `${path.join(FIXTURES, 'valid-xrechnung-302.xml')}\n${path.join(FIXTURES, 'tampered-iban-zugferd.pdf')}`,
+        'INPUT_SARIF-OUTPUT': sarifFile,
+        'INPUT_MARKDOWN-OUTPUT': mdFile,
+        'INPUT_FAIL-ON-ERROR': 'true',
+        GITHUB_OUTPUT: ghOut,
+        GITHUB_STEP_SUMMARY: ghSummary,
+      });
+
+      assert.equal(res.status, 1);
+      assert.ok(res.stdout.includes('::error file='));
+      const outText = fs.readFileSync(ghOut, 'utf8');
+      assert.ok(outText.includes('passed=false'));
+      assert.ok(outText.includes('files-scanned=2'));
+      const summaryText = fs.readFileSync(ghSummary, 'utf8');
+      assert.ok(summaryText.includes('## kosit-zugferd-lint (FAIL)'));
+      const sarif = JSON.parse(fs.readFileSync(sarifFile, 'utf8'));
+      assert.equal(sarif.version, '2.1.0');
+      assert.ok(fs.readFileSync(mdFile, 'utf8').includes('PDF-TAMPER-001'));
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('08. GitHub Action exits 0 when fail-on-error=false even with findings', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'einvoice-action-soft-'));
+    try {
+      const sarifFile = path.join(tmpDir, 'soft.sarif');
+      const res = runCli(ACTION_ENTRY, [], {
+        INPUT_PATHS: path.join(FIXTURES, 'tampered-iban-zugferd.pdf'),
+        'INPUT_SARIF-OUTPUT': sarifFile,
+        'INPUT_FAIL-ON-ERROR': 'false',
+      });
+      assert.equal(res.status, 0);
+      assert.ok(fs.existsSync(sarifFile));
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('09. writes report to --output file cleanly', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'einvoice-out-test-'));
+    try {
+      const outPath = path.join(tmpDir, 'out.json');
+      const res = runCli(KOSIT_BIN, ['--format', 'json', '-o', outPath, path.join(FIXTURES, 'valid-xrechnung-302.xml')]);
+      assert.equal(res.status, 0);
+      assert.equal(res.stdout, '');
+      const parsed = JSON.parse(fs.readFileSync(outPath, 'utf8'));
+      assert.equal(parsed.summary.passed, true);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('10. prints --help and --version cleanly with exit code 0', () => {
+    const h = execFileSync(process.execPath, [KOSIT_BIN, '--help'], { encoding: 'utf8' });
+    assert.ok(h.includes('kosit-zugferd-lint'));
+    const v = execFileSync(process.execPath, [KOSIT_BIN, '--version'], { encoding: 'utf8' });
+    assert.match(v, /^kosit-zugferd-lint v\d+\.\d+\.\d+/);
+  });
+
+  it('11. exports unified programmatic API from src/index.mjs cleanly', async () => {
+    const api = await import('../src/index.mjs');
+    assert.equal(typeof api.lintKositFile, 'function');
+    assert.equal(typeof api.lintQboFile, 'function');
+    assert.equal(typeof api.formatSarif, 'function');
+    const xr = api.lintKositFile(path.join(FIXTURES, 'valid-xrechnung-302.xml'));
+    assert.equal(xr.findings.length, 0);
+    const qbo = api.lintQboFile(path.join(FIXTURES, 'valid-chase.qbo'), { fixPreview: true });
+    assert.equal(qbo.findings.length, 0);
+  });
+});
